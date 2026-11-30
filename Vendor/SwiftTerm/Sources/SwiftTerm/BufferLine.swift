@@ -268,6 +268,23 @@ public final class BufferLine: CustomDebugStringConvertible {
         semanticMarks.sort { $0.column < $1.column }
     }
 
+    func clearWideCharacter(splitAt column: Int, with blank: @autoclosure () -> CharData) {
+        guard column > 0, column < dataSize, data[column].width == 0 else { return }
+
+        var start = column
+        while start > 0 && data[start - 1].width == 0 {
+            start -= 1
+        }
+        if start > 0 && start - 1 + Int(data[start - 1].width) > column {
+            start -= 1
+        }
+        var end = column + 1
+        while end < dataSize && data[end].width == 0 {
+            end += 1
+        }
+        replaceCells(start: start, end: end, fillData: blank())
+    }
+
     /// Replaces the cells in the start to end range with the specified fill data.
     /// Cell erasure never touches the continuation epoch (R1: structural, not
     /// content).

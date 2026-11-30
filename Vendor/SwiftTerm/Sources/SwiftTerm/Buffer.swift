@@ -267,7 +267,6 @@ public final class Buffer {
         }
     }
     
-    private var curAttr: Attribute = Attribute.empty
     private var insertMode: Bool = false
     private var marginMode: Bool = false
     private var wraparound: Bool = false
@@ -1605,6 +1604,8 @@ public final class Buffer {
             let available = right - _x + 1
             let runLen = min(available, bytes.endIndex - idx)
             let row = _lines[_y + _yBase]
+            row.clearWideCharacter(splitAt: _x, with: CharData(attribute: attribute.justColor()))
+            row.clearWideCharacter(splitAt: _x + runLen, with: CharData(attribute: attribute.justColor()))
             if !didResolvePayload {
                 payload = resolvePayload()
                 didResolvePayload = true
@@ -1666,20 +1667,22 @@ public final class Buffer {
             }
         }
         let bufferRow = _lines[_y+_yBase]
+        let blank = CharData(attribute: charData.attribute.justColor())
+        bufferRow.clearWideCharacter(splitAt: _x, with: blank)
 
         // insert mode: move characters to right
         if insertMode {
-            var empty = CharData.Null
-            empty.attribute = curAttr
             // right shift cells according to the width
-            bufferRow.insertCells (pos: _x, n: chWidth, rightMargin: marginMode ? _marginRight : _cols-1, fillData: empty)
+            bufferRow.insertCells (pos: _x, n: chWidth, rightMargin: right, fillData: blank)
             // test last cell - since the last cell has only room for
             // a halfwidth char any fullwidth shifted there is lost
             // and will be set to eraseChar
             let lastCell = bufferRow [_cols - 1]
             if lastCell.width == 2 {
-                bufferRow [_cols - 1] = empty
+                bufferRow [_cols - 1] = blank
             }
+        } else {
+            bufferRow.clearWideCharacter(splitAt: _x + chWidth, with: blank)
         }
 
         // Write current char to buffer and advance cursor.
@@ -1694,7 +1697,7 @@ public final class Buffer {
         // for graphemes bigger than fullwidth we can simply loop to zero
         // we already made sure above, that buffer.x + chWidth will not overflow right
         if chWidth > 1 {
-            var wideEmpty = CharData(attribute: curAttr, scalar: UnicodeScalar(0)!, size: 0)
+            var wideEmpty = CharData(attribute: charData.attribute, code: 0, size: 0)
             wideEmpty.setSemanticContent(charData.semanticContent)
             wideEmpty.setPayload(atom: charData.payload)
             chWidth -= 1

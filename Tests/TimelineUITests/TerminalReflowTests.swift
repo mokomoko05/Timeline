@@ -5,6 +5,47 @@ private final class SilentTerminalDelegate: TerminalDelegate {
     func send(source: Terminal, data: ArraySlice<UInt8>) {}
 }
 
+final class TerminalWideCellTests: XCTestCase {
+    func testTmuxEraseAndMoveRepaintClearsOldWideCells() throws {
+        let terminal = Terminal(delegate: SilentTerminalDelegate(), options: TerminalOptions(cols: 12, rows: 3))
+        terminal.feed(text: "中中中\r")
+        terminal.feed(text: "\u{1B}[1X\u{1B}[C·\u{1B}[1X\u{1B}[CP\u{1B}[1X")
+        let line = try XCTUnwrap(terminal.getLine(row: 0))
+        XCTAssertEqual(terminal.getCharacter(for: line[1]), "·")
+        XCTAssertEqual(terminal.getCharacter(for: line[3]), "P")
+        for column in [0, 2, 4, 5] {
+            XCTAssertEqual(line[column].width, 1, "column \(column)")
+            XCTAssertEqual(terminal.getCharacter(for: line[column]), "\0", "column \(column)")
+            XCTAssertEqual(line[column].attribute.bg, .defaultColor, "column \(column)")
+        }
+    }
+
+    func testOverwritingEitherHalfClearsTheRestOfTheWideCell() throws {
+        let terminal = Terminal(delegate: SilentTerminalDelegate(), options: TerminalOptions(cols: 12, rows: 3))
+        terminal.feed(text: "中中中\rA\u{1B}[3Cé\u{1B}[4GB")
+        let line = try XCTUnwrap(terminal.getLine(row: 0))
+        XCTAssertEqual(String((0..<6).map { terminal.getCharacter(for: line[$0]) }), "A\0\0Bé\0")
+        XCTAssertEqual((0..<6).map { line[$0].width }, [1, 1, 1, 1, 1, 1])
+    }
+
+    func testEraseWithNoFollowingPrintMarksTheRowDirty() throws {
+        let terminal = Terminal(delegate: SilentTerminalDelegate(), options: TerminalOptions(cols: 12, rows: 3))
+        terminal.feed(text: "\u{1B}[44m中\u{1B}[0m\r")
+        let line = try XCTUnwrap(terminal.getLine(row: 0))
+        XCTAssertEqual(line[1].width, 0)
+        XCTAssertEqual(line[1].attribute, line[0].attribute)
+
+        terminal.clearUpdateRange()
+        terminal.feed(text: "\u{1B}[C\u{1B}[41m\u{1B}[1X")
+        XCTAssertEqual(terminal.getUpdateRange()?.startY, 0)
+        for column in 0..<2 {
+            XCTAssertEqual(line[column].width, 1)
+            XCTAssertEqual(terminal.getCharacter(for: line[column]), "\0")
+            XCTAssertEqual(line[column].attribute.bg, .ansi256(code: 1))
+        }
+    }
+}
+
 /// 终端变窄时的重排：纯 Terminal，不建窗口。
 final class TerminalReflowTests: XCTestCase {
     /// 宽字符被截断后留在最后一列，原先会让下一次变窄的重排越界写堆（开久了随机崩溃）。

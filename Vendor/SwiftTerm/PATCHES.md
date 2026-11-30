@@ -12,4 +12,9 @@
    上游 v1.99.2 仍有同样的问题。复现：11 列写入 `a中中中中中`，缩到 10 列，换行，再缩到 4 列（ASan 报 heap-buffer-overflow）。
    回归测试：`Tests/TimelineUITests/TerminalReflowTests.swift`。
 
+2. 写入和擦除在边界清理被覆盖的宽字符，并标记 ECH 修改的行需要重绘。
+   tmux 用 `CSI 1 X` 加光标右移来重绘空格。旧实现可能留下宽字符的右半格，
+   此格原用反色背景初始化，脱离左半格后会被画成白块。
+   回归测试：`TerminalWideCellTests`。
+
 上游修复后可改回远程依赖。

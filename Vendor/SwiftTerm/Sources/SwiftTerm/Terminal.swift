@@ -3353,6 +3353,10 @@ open class Terminal {
             buffer.clearImagesFromLine(at: buffer.yBase + y)
         }
         let cd = CharData (attribute: eraseAttr ())
+        if start < end {
+            line.clearWideCharacter(splitAt: start, with: cd)
+            line.clearWideCharacter(splitAt: end, with: cd)
+        }
         line.replaceCells (start: start, end: end, fillData: cd)
         if clearWrap {
             line.isWrapped = false
@@ -5842,12 +5846,11 @@ open class Terminal {
     //
     func cmdEraseChars (_ pars: [Int], _ collect: cstring)
     {
-        let p = max (pars.count == 0 ? 1 : pars [0], 1)
-
-        buffer.lines [buffer.y + buffer.yBase].replaceCells (
-            start: buffer.x,
-            end: buffer.x + p,
-            fillData: CharData (attribute:  eraseAttr ()))
+        let column = buffer.x
+        guard column < cols else { return }
+        let count = min(cols - column, max(pars.first ?? 1, 1))
+        eraseInBufferLine(y: buffer.y, start: column, end: column + count)
+        updateRange(buffer.y)
     }
 
     func csiT (_ pars: [Int], _ collect: cstring)
