@@ -528,7 +528,7 @@ struct ToastView: View {
     }
 }
 
-private struct ImageViewer: View {
+struct ImageViewer: View {
     @ObservedObject var store: JournalStore
     let names: [String]
     let texts: [String: String]

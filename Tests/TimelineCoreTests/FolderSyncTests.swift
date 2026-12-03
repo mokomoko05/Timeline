@@ -699,6 +699,33 @@ final class FolderSyncTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: phone.store.imageURL(name)), Data([1, 2, 3]))
     }
 
+    func testBoardImagesSyncAndSurviveHistoryAndBackupRestore() async throws {
+        let mac = makeDevice("Mac"), phone = makeDevice("iPhone")
+        let data = Data([1, 2, 3])
+        let name = try mac.store.storeImage(data, fileExtension: "png")
+        let board = try XCTUnwrap(mac.store.ensureBoard(for: .tag("Images")))
+        let link = BoardImage.markdown(for: name)
+        mac.store.setBoardMarkdown(link, for: board.id)
+        try await sync(mac, phone)
+        XCTAssertEqual(phone.store.board(id: board.id)?.markdown, link)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: phone.store.imagesDirectory.appendingPathComponent(name).path))
+        let downloaded = try await phone.downloadImage(name)
+        XCTAssertTrue(downloaded)
+        XCTAssertEqual(try Data(contentsOf: phone.store.imageURL(name)), data)
+
+        mac.store.setBoardMarkdown("Replaced image", for: board.id)
+        XCTAssertFalse(mac.store.unusedImageNames().contains(name))
+        let retained = await mac.store.retainedImagesForSync()
+        XCTAssertTrue(retained?.contains(name) == true)
+        let backup = try await mac.store.createBackupPackage()
+        defer { try? FileManager.default.removeItem(at: backup) }
+        let restored = makeDevice("Restore")
+        try await restored.store.restoreBackupPackage(backup)
+        let version = try XCTUnwrap(restored.store.boardVersions(for: board.id).first)
+        XCTAssertEqual(version.markdown, link)
+        XCTAssertEqual(try Data(contentsOf: restored.store.imageURL(name)), data)
+    }
+
     func testStateSurvivesRestart() async throws {
         let mac = makeDevice("Mac"), phone = makeDevice("iPhone")
         let day = clock

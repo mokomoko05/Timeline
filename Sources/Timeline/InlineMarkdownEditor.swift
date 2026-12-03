@@ -540,7 +540,8 @@ final class InlineMarkdownEditor: NSObject, ObservableObject, WKScriptMessageHan
             finish()
         case "images":
             // 就地编辑时粘贴、拖入的图片：加到这一条上。
-            guard let target, !target.isSummary, let store, let images = body["images"] as? [String] else { return }
+            guard body["key"] as? String == settings["key"] as? String,
+                  let target, !target.isSummary, let store, let images = body["images"] as? [String] else { return }
             let datas = images.compactMap { Data(base64Encoded: $0) }
             ImageTools.importImages(datas, in: store, queue: store.imageImports(for: "inline:" + target.logID.uuidString)) { [store, id = target.logID] names in
                 store.addImages(names, toLog: id)

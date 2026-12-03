@@ -484,6 +484,7 @@
 
 "删除这张图片" = "Delete This Image";
 "添加图片" = "Add Images";
+"浏览图片" = "View Image";
 "已删除图片" = "Image deleted";
 "图片没能添加，请重试" = "Couldn't add the image. Please try again.";
 "折叠内容" = "Collapsible content";

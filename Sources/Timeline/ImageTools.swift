@@ -32,8 +32,7 @@ enum ImageTools {
     /// 剪贴板里要作为图片处理的内容：Finder 复制的图片文件，或没有文字的图片数据（截图、网页复制的图片）。
     /// 同时带文字的内容（例如从表格复制）仍按文字粘贴。
     static func images(from pasteboard: NSPasteboard) -> [Data] {
-        let urls = (pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
-        let fromFiles = urls.compactMap { isImageFile($0) ? try? Data(contentsOf: $0) : nil }
+        let fromFiles = imageFiles(from: pasteboard).compactMap { try? Data(contentsOf: $0) }
         if !fromFiles.isEmpty { return fromFiles }
         guard pasteboard.string(forType: .string) == nil else { return [] }
         for type in [NSPasteboard.PasteboardType.png, .tiff] {
@@ -44,10 +43,14 @@ enum ImageTools {
 
     /// 与 `images(from:)` 的规则一致，但只看类型，不读取图片数据，可用于菜单校验。
     static func hasImage(_ pasteboard: NSPasteboard) -> Bool {
-        let urls = (pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
-        if urls.contains(where: isImageFile) { return true }
+        if !imageFiles(from: pasteboard).isEmpty { return true }
         guard let types = pasteboard.types, !types.contains(.string) else { return false }
         return types.contains(.png) || types.contains(.tiff)
+    }
+
+    static func imageFiles(from pasteboard: NSPasteboard) -> [URL] {
+        let urls = (pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
+        return urls.filter(isImageFile)
     }
 
     static func isImageFile(_ url: URL) -> Bool {

@@ -66,6 +66,47 @@ func assertHeadingFoldButtonsFollowText(in webView: WKWebView, file: StaticStrin
 
 @MainActor
 final class BoardLiveEditorTests: XCTestCase {
+    func testBoardImagePasteKeepsMarkdownAndRendersWhenBrowsing() async throws {
+        let fixture = try LiveFixture(source: "Before after")
+        defer { fixture.close() }
+        try await waitForBoardEditor(fixture.webView)
+        let png = try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAIAAAUAAen63NgAAAAASUVORK5CYII="))
+        let name = try await fixture.store.storeOriginalImage(png)
+        let link = BoardImage.markdown(for: name)
+        _ = try await fixture.webView.evaluateJavaScript("""
+        (() => {
+            const editor = window.boardEditor;
+            editor.focus();
+            editor.select(7);
+            const bytes = Uint8Array.from(atob("\(png.base64EncodedString())"), char => char.charCodeAt(0));
+            const clipboard = new DataTransfer();
+            clipboard.items.add(new File([bytes], "image.png", {type: "image/png"}));
+            document.querySelector(".cm-content").dispatchEvent(new ClipboardEvent("paste", {clipboardData: clipboard, bubbles: true, cancelable: true}));
+            editor.select(0);
+            return true;
+        })()
+        """)
+        for _ in 0..<100 {
+            if fixture.session.source.contains(link) { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(fixture.session.source, "Before \(link) after")
+        let editing = try await fixture.webView.evaluateJavaScript("document.querySelector('.cm-content').textContent") as? String
+        XCTAssertTrue(editing?.contains(link) == true)
+        _ = try await fixture.webView.evaluateJavaScript("window.boardEditor.blur(); 0")
+        var rendered = false
+        for _ in 0..<100 {
+            rendered = try await fixture.webView.evaluateJavaScript("document.querySelector('.cm-board-image img')?.naturalWidth > 0") as? Bool == true
+            if rendered { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertTrue(rendered)
+        XCTAssertEqual(try Data(contentsOf: fixture.store.imageURL(name)), png)
+        fixture.session.undo()
+        await fixture.commit()
+        XCTAssertEqual(fixture.session.source, "Before after")
+    }
+
     func testHeadingFoldButtonsFollowTitlesAfterWrappingResizingAndToggling() async throws {
         let source = "# 简短标题\n\nbody\n\n## **加粗**与`代码` " + String(repeating: "长标题", count: 18) + "\n\nbody\n\n> ## 引用标题\n> body"
         let fixture = try LiveFixture(source: source)

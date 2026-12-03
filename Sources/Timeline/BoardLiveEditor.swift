@@ -59,6 +59,8 @@ final class BoardLiveEditorSession: NSObject, ObservableObject, WKScriptMessageH
     private var lastConfiguration: Data?
     private var sourceNeedsSynchronization = true
     private var loadWatch: Task<Void, Never>?
+    let imageImports: ImageImportQueue
+    private var previewRequests: Set<String> = []
     /// 编辑器网页多久还没就绪就重建（测试里改短）。
     static var loadTimeout: Duration = .seconds(6)
     /// 网页多久还没走到导航决策就算卡住。本地文件正常几十毫秒就到；卡住时 WebKit 收到了加载请求，
@@ -92,6 +94,7 @@ final class BoardLiveEditorSession: NSObject, ObservableObject, WKScriptMessageH
         self.pasteboard = pasteboard
         self.defaults = defaults
         boardID = board.id
+        imageImports = store.imageImports(for: "board:" + board.id.uuidString)
         storedSource = board.markdown
         source = board.markdown
         super.init()
@@ -101,6 +104,8 @@ final class BoardLiveEditorSession: NSObject, ObservableObject, WKScriptMessageH
         }
         NotificationCenter.default.addObserver(self, selector: #selector(foldsChanged(_:)),
                                                name: .boardFoldsChanged, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(imageAvailable(_:)),
+                                               name: JournalStore.imageAvailable, object: nil)
     }
 
     deinit { NotificationCenter.default.removeObserver(self) }
@@ -290,7 +295,8 @@ final class BoardLiveEditorSession: NSObject, ObservableObject, WKScriptMessageH
     func configure(fontSize: CGFloat, dark: Bool, sourceMode: Bool = false, browseOnly: Bool = false) {
         if browseOnly, settings["readOnly"] as? Bool == false { flush() }
         settings = ["fontSize": fontSize, "readOnly": store.isReadOnly || browseOnly, "colors": Self.colors(dark: dark),
-                    "sourceMode": sourceMode && !browseOnly, "folds": BoardFolds.load(boardID, defaults: defaults), "key": boardID.uuidString]
+                    "sourceMode": sourceMode && !browseOnly, "folds": BoardFolds.load(boardID, defaults: defaults), "key": boardID.uuidString,
+                    "boardImages": true, "acceptsImages": !store.isReadOnly && !browseOnly]
         settings["labels"] = Self.labels
         let current = store.board(id: boardID)?.markdown ?? storedSource
         if current != storedSource {
@@ -325,7 +331,8 @@ final class BoardLiveEditorSession: NSObject, ObservableObject, WKScriptMessageH
     static var labels: [String: String] {
         ["openLink": AppLocalized("在 Safari 中打开"), "copyCode": AppLocalized("复制代码"),
          "copied": AppLocalized("已复制"), "copyFailed": AppLocalized("复制失败，请重试"),
-         "expand": AppLocalized("展开标题下的内容"), "collapse": AppLocalized("收起标题下的内容")]
+         "expand": AppLocalized("展开标题下的内容"), "collapse": AppLocalized("收起标题下的内容"),
+         "image": AppLocalized("图片"), "openImage": AppLocalized("在应用内浏览图片")]
     }
 
     /// 编辑完整源码（true）或所见即所得（false）。
@@ -353,7 +360,7 @@ final class BoardLiveEditorSession: NSObject, ObservableObject, WKScriptMessageH
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let body = message.body as? [String: Any], let kind = body["kind"] as? String,
-              message.webView == nil || message.webView === webView else { return }
+              message.webView == nil || message.webView === Self.shared?.view else { return }
         if kind == "ready" {
             loadWatch?.cancel()
             ready = true
@@ -370,12 +377,89 @@ final class BoardLiveEditorSession: NSObject, ObservableObject, WKScriptMessageH
         } else if kind == "history" {
             undoDepth = body["undo"] as? Int ?? 0
             redoDepth = body["redo"] as? Int ?? 0
+        } else if kind == "images", body["key"] as? String == boardID.uuidString,
+                  let insertion = body["insertion"] as? Int, let images = body["images"] as? [String] {
+            importImages(BoardImage.pasteLoads(images), at: insertion)
+        } else if kind == "imagePreview", body["key"] as? String == boardID.uuidString, let name = body["name"] as? String {
+            loadImagePreview(name)
+        } else if kind == "openImage", body["key"] as? String == boardID.uuidString, let name = body["name"] as? String {
+            let names = BoardImage.names(in: source)
+            if let index = names.firstIndex(of: name) {
+                ImageViewerController.shared.show(store: store, names: names, index: index)
+            }
         } else if kind == "open", let value = body["url"] as? String, let url = TaskText.linkURL(value) {
             SafariLinks.open(url)
         } else if kind == "copy", let value = body["text"] as? String, let request = body["request"] as? Int {
             pasteboard.clearContents()
             let success = pasteboard.setString(value, forType: .string)
             webView?.evaluateJavaScript("window.boardEditor.copyResult(\(request), \(success))")
+        }
+    }
+
+    private func loadImagePreview(_ name: String) {
+        guard BoardImage.isValidName(name), previewRequests.insert(name).inserted else { return }
+        Task {
+            defer { previewRequests.remove(name) }
+            guard let preview = await BoardImage.preview(store.imageURL(name)), let webView else { return }
+            _ = try? await webView.callAsyncJavaScript("window.boardEditor.setImagePreview(key, name, preview)",
+                                                       arguments: ["key": boardID.uuidString, "name": name, "preview": preview], in: nil, contentWorld: .page)
+        }
+    }
+
+    @objc private func imageAvailable(_ notification: Notification) {
+        guard let url = notification.object as? URL, url.deletingLastPathComponent() == store.imagesDirectory,
+              let webView, BoardImage.isValidName(url.lastPathComponent) else { return }
+        webView.evaluateJavaScript("window.boardEditor.reloadImage('\(boardID.uuidString)', '\(url.lastPathComponent)')")
+    }
+
+    func chooseImages() {
+        guard ready, settings["acceptsImages"] as? Bool == true else { return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = true
+        panel.begin { response in
+            if response == .OK { self.insertImageFiles(panel.urls) }
+        }
+    }
+
+    func pasteImages() -> Bool {
+        guard ready, handlesTextCommands, settings["acceptsImages"] as? Bool == true,
+              ImageTools.hasImage(pasteboard) else { return false }
+        let files = ImageTools.imageFiles(from: pasteboard)
+        if !files.isEmpty { insertImageFiles(files) }
+        else {
+            let images = ImageTools.images(from: pasteboard)
+            guard !images.isEmpty else { return false }
+            insertImages(images.map { data in { data } })
+        }
+        return true
+    }
+
+    private func insertImageFiles(_ files: [URL]) {
+        insertImages(files.map { url in { try await Task.detached { try Data(contentsOf: url) }.value } })
+    }
+
+    private func insertImages(_ loads: [() async throws -> Data]) {
+        webView?.evaluateJavaScript("window.boardEditor.reserveImageInsertion('\(boardID.uuidString)')") { result, _ in
+            if let insertion = result as? Int { self.importImages(loads, at: insertion) }
+        }
+    }
+
+    private func importImages(_ loads: [() async throws -> Data], at insertion: Int) {
+        BoardImage.importOriginals(loads, store: store, queue: imageImports) { names in
+            await self.finishImageInsertion(insertion, names: names)
+        }
+    }
+
+    private func finishImageInsertion(_ insertion: Int, names: [String]) async {
+        let links = names.map(BoardImage.markdown(for:))
+        guard store.board(id: boardID) != nil, !store.isReadOnly else { return }
+        if let view = Self.shared?.view, let result = try? await view.callAsyncJavaScript(
+            "return await window.boardEditor.insertImages(key, insertion, links)",
+            arguments: ["key": boardID.uuidString, "insertion": insertion, "links": links], in: nil, contentWorld: .page
+        ), result as? Bool == true { return }
+        if let board = store.board(id: boardID), !links.isEmpty {
+            store.setBoardMarkdown(([board.markdown] + links).filter { !$0.isEmpty }.joined(separator: "\n\n"), for: boardID)
         }
     }
 
@@ -452,9 +536,10 @@ final class WeakBoardScriptHandler: NSObject, WKScriptMessageHandler {
             BoardLiveEditorSession.editorBecameReady()
         }
         // 换工作板之前那块的改动（编辑器停顿后才送）：交给那块工作板的会话。
-        if let body, let kind = body["kind"] as? String, kind == "change" || kind == "commit",
+        if let body, let kind = body["kind"] as? String, ["change", "commit", "images"].contains(kind),
            let key = body["key"] as? String, key != session?.boardID.uuidString {
-            BoardLiveEditorSession.session(forKey: key)?.acceptLate(body)
+            if kind == "change" || kind == "commit" { BoardLiveEditorSession.session(forKey: key)?.acceptLate(body) }
+            if kind == "images" { BoardLiveEditorSession.session(forKey: key)?.userContentController(userContentController, didReceive: message) }
             return
         }
         session?.userContentController(userContentController, didReceive: message)

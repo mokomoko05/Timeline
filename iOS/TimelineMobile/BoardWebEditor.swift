@@ -83,6 +83,11 @@ final class BoardWebSession: NSObject, ObservableObject {
     @Published private(set) var ready = false
     /// 日志编辑器量出来的内容高度：输入卡按它长高（太长就在里面滚动）。
     @Published private(set) var contentHeight: CGFloat?
+    @Published var shownImage: ShownImage?
+    struct ShownImage: Identifiable {
+        let id: String
+        let names: [String]
+    }
     private(set) var canUndo = false
     private(set) var canRedo = false
     private(set) var webView: BoardWebView?
@@ -108,6 +113,8 @@ final class BoardWebSession: NSObject, ObservableObject {
     private var lastConfiguration: Data?
     private var sourceNeedsSynchronization = true
     private var pendingWrite: DispatchWorkItem?
+    private var previewRequests: Set<String> = []
+    lazy var imageImports = store.imageImports(for: "board:" + key)
     private var focusWhenReady = false
     /// 搜索结果打开时要跳到的行（从 1 开始）和要高亮的词：编辑器配置好以后再跳。
     private var pendingReveal: (line: Int, query: String)?
@@ -221,9 +228,11 @@ final class BoardWebSession: NSObject, ObservableObject {
                       "selection-ink": css(Palette.ink)]
         for level in 1...6 { colors["heading-\(level)"] = css(Palette.heading(level)) }
         settings = ["fontSize": UIFontMetrics(forTextStyle: .body).scaledValue(for: 16), "readOnly": store.isReadOnly, "colors": colors, "touch": true,
-                    "sourceMode": sourceMode, "folds": folds, "key": key, "measure": pool == .log, "acceptsImages": imageLogID != nil,
+                    "sourceMode": sourceMode, "folds": folds, "key": key, "measure": pool == .log,
+                    "boardImages": pool == .board, "acceptsImages": !store.isReadOnly && (pool == .board || imageLogID != nil),
                     "labels": ["openLink": L("在 Safari 中打开"), "copyCode": L("复制代码"), "copied": L("已复制"),
-                               "copyFailed": L("复制失败，请重试"), "expand": L("展开标题下的内容"), "collapse": L("收起标题下的内容")]]
+                               "copyFailed": L("复制失败，请重试"), "expand": L("展开标题下的内容"), "collapse": L("收起标题下的内容"),
+                               "image": L("图片"), "openImage": L("浏览图片")]]
         // 别处（另一台设备同步过来）改了正文，而这边没有没写回的修改：换成新的。
         let current = currentSource() ?? storedSource
         if current != storedSource, pendingWrite == nil, source == storedSource {
@@ -325,9 +334,20 @@ final class BoardWebSession: NSObject, ObservableObject {
             }
             settings["folds"] = folds
         case "images":
-            // 编辑时粘贴、拖入的图片：加到这一条上（每日总结没有图片）。
-            guard let id = imageLogID, let images = body["images"] as? [String] else { return }
-            LogImages.add(images.compactMap { Data(base64Encoded: $0) }.map { data in { data } }, to: id, store: store)
+            guard let images = body["images"] as? [String] else { return }
+            let loads = BoardImage.pasteLoads(images)
+            if pool == .board, let insertion = body["insertion"] as? Int {
+                importImages(loads, at: insertion)
+            } else if let id = imageLogID {
+                LogImages.add(loads, to: id, store: store)
+            }
+        case "imagePreview":
+            if pool == .board, let name = body["name"] as? String { loadImagePreview(name) }
+        case "openImage":
+            if pool == .board, let name = body["name"] as? String {
+                let names = BoardImage.names(in: source)
+                if names.contains(name) { shownImage = ShownImage(id: name, names: names) }
+            }
         case "height":
             if let value = body["value"] as? Double, value > 0 { contentHeight = CGFloat(value) }
         case "open":
@@ -338,6 +358,45 @@ final class BoardWebSession: NSObject, ObservableObject {
             webView?.evaluateJavaScript("window.boardEditor.copyResult(\(request), true); 0")
         default:
             break
+        }
+    }
+
+    private func loadImagePreview(_ name: String) {
+        guard BoardImage.isValidName(name), previewRequests.insert(name).inserted else { return }
+        Task {
+            defer { previewRequests.remove(name) }
+            guard let preview = await BoardImage.preview(store.imageURL(name)), let webView else { return }
+            _ = try? await webView.callAsyncJavaScript("window.boardEditor.setImagePreview(key, name, preview)",
+                                                       arguments: ["key": key, "name": name, "preview": preview], in: nil, contentWorld: .page)
+        }
+    }
+
+    func imageAvailable(_ url: URL) {
+        guard url.deletingLastPathComponent() == store.imagesDirectory, BoardImage.isValidName(url.lastPathComponent) else { return }
+        webView?.evaluateJavaScript("window.boardEditor.reloadImage('\(key)', '\(url.lastPathComponent)'); 0")
+    }
+
+    func insertImages(_ loads: [() async throws -> Data]) {
+        webView?.evaluateJavaScript("window.boardEditor.reserveImageInsertion('\(key)')") { result, _ in
+            if let insertion = result as? Int { self.importImages(loads, at: insertion) }
+        }
+    }
+
+    private func importImages(_ loads: [() async throws -> Data], at insertion: Int) {
+        BoardImage.importOriginals(loads, store: store, queue: imageImports) { names in
+            await self.finishImageInsertion(insertion, names: names)
+        }
+    }
+
+    private func finishImageInsertion(_ insertion: Int, names: [String]) async {
+        let links = names.map(BoardImage.markdown(for:))
+        guard case .board(let id) = document, store.board(id: id) != nil, !store.isReadOnly else { return }
+        if let view = Self.hosts[.board]?.view, let result = try? await view.callAsyncJavaScript(
+            "return await window.boardEditor.insertImages(key, insertion, links)",
+            arguments: ["key": key, "insertion": insertion, "links": links], in: nil, contentWorld: .page
+        ), result as? Bool == true { return }
+        if let board = store.board(id: id), !links.isEmpty {
+            store.setBoardMarkdown(([board.markdown] + links).filter { !$0.isEmpty }.joined(separator: "\n\n"), for: id)
         }
     }
 
@@ -459,6 +518,46 @@ final class BoardWebSession: NSObject, ObservableObject {
         webView.evaluateJavaScript("(() => { const view = window.boardEditor.view(); view.dispatch(view.state.replaceSelection(' Performance edit')); })(); 0") { [weak self] _, error in
             guard let self, error == nil else { print("[perf] BOARD_COMMIT script failed"); return }
             self.commit { PerfProbe.lap("BOARD_COMMIT durable=\(self.store.errorMessage == nil)") }
+        }
+    }
+
+    func runImagePasteProbe(_ png: Data) {
+        guard ready, let webView else { print("[perf] BOARD_IMAGE_PASTE unavailable"); return }
+        Task {
+            let script = #"""
+            const editor = window.boardEditor;
+            editor.blur();
+            editor.select(0);
+            const before = editor.snapshot();
+            const bytes = Uint8Array.from(atob(png), char => char.charCodeAt(0));
+            const clipboard = new DataTransfer();
+            clipboard.items.add(new File([bytes], "board.png", {type: "image/png"}));
+            const started = performance.now();
+            editor.view().contentDOM.dispatchEvent(new ClipboardEvent("paste", {clipboardData: clipboard, bubbles: true, cancelable: true}));
+            let inserted;
+            while (performance.now() - started < 4000) {
+              const snapshot = editor.snapshot();
+              if (snapshot.key !== before.key) break;
+              if (snapshot.source !== before.source) {
+                inserted ??= performance.now() - started;
+                if ([...document.querySelectorAll(".cm-board-image img")].some(image => image.naturalWidth > 0)) {
+                  await editor.painted();
+                  const result = [inserted, performance.now() - started];
+                  editor.undo();
+                  return result;
+                }
+              }
+              await new Promise(resolve => requestAnimationFrame(resolve));
+            }
+            return [inserted ?? -1, -1];
+            """#
+            let result = try? await webView.callAsyncJavaScript(script, arguments: ["png": png.base64EncodedString()],
+                                                                in: nil, contentWorld: .page)
+            if let times = result as? [Double], times.count == 2 {
+                print("[perf] BOARD_IMAGE_PASTE insertMS=\(Int(times[0])) previewMS=\(Int(times[1]))")
+            } else {
+                print("[perf] BOARD_IMAGE_PASTE failed")
+            }
         }
     }
 

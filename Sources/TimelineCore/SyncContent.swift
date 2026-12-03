@@ -246,5 +246,6 @@ struct SyncContent: Equatable {
     /// 内容里引用到的图片文件名。
     var imageNames: Set<String> {
         Set(days.values.flatMap { $0.logs.flatMap(\.images) + $0.logDraftImages })
+            .union(boards.flatMap { BoardImage.names(in: $0.markdown) })
     }
 }

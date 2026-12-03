@@ -1,4 +1,5 @@
 import Combine
+import PhotosUI
 import SwiftUI
 import UIKit
 import TimelineCore
@@ -221,6 +222,8 @@ struct BoardPage: View {
     var query = ""
     @StateObject private var session: BoardWebSession
     @State private var showingHistory = false
+    @State private var pickingImages = false
+    @State private var pickedImages: [PhotosPickerItem] = []
     @AppStorage("boardSourceMode") private var sourceMode = false
     @Environment(\.scenePhase) private var scenePhase
 
@@ -243,6 +246,11 @@ struct BoardPage: View {
             .toolbar {
                 SyncToolbarItems(sync: sync)
                 ToolbarItemGroup(placement: .topBarTrailing) {
+                    if !store.isReadOnly {
+                        Button { pickingImages = true } label: { Image(systemName: "photo.badge.plus") }
+                            .accessibilityLabel("添加图片")
+                            .disabled(!session.ready)
+                    }
                     if session.editing {
                         Button("完成") { session.endEditing() }
                     } else {
@@ -255,6 +263,22 @@ struct BoardPage: View {
                 }
             }
             .sheet(isPresented: $showingHistory) { BoardHistoryView(store: store, boardID: id) }
+            .photosPicker(isPresented: $pickingImages, selection: $pickedImages, maxSelectionCount: 6, matching: .images, preferredItemEncoding: .current)
+            .onChange(of: pickedImages) { _, items in
+                guard !items.isEmpty else { return }
+                pickedImages = []
+                session.insertImages(items.map { item in {
+                    guard let data = try await item.loadTransferable(type: Data.self) else { throw CocoaError(.fileReadCorruptFile) }
+                    return data
+                } })
+            }
+            .fullScreenCover(item: $session.shownImage) { image in
+                ImageViewer(store: store, names: image.names, texts: [:], selection: image.id)
+            }
+            .overlay(alignment: .bottom) { BoardImageImportStatus(queue: session.imageImports) }
+            .onReceive(NotificationCenter.default.publisher(for: JournalStore.imageAvailable)) { note in
+                if let url = note.object as? URL { session.imageAvailable(url) }
+            }
             .onChange(of: scenePhase) { _, phase in if phase != .active { session.commit() } }
             .onAppear {
                 if let revealLine { session.reveal(line: revealLine, query: query) }
@@ -264,7 +288,29 @@ struct BoardPage: View {
             }
             .onReceive(NotificationCenter.default.publisher(for: PerfProbe.action)) { note in
                 if note.object as? String == "boardEditAndSave" { session.runCommitProbe() }
+                if note.object as? String == "boardPasteImage",
+                   let png = UIGraphicsImageRenderer(size: CGSize(width: 320, height: 240)).image(actions: {
+                       $0.fill(CGRect(x: 0, y: 0, width: 320, height: 240))
+                   }).pngData() {
+                    session.runImagePasteProbe(png)
+                }
             }
             .onDisappear { session.commit() }
+    }
+}
+
+private struct BoardImageImportStatus: View {
+    @ObservedObject var queue: ImageImportQueue
+
+    var body: some View {
+        if queue.pending > 0 {
+            ProgressView().padding(10).background(.regularMaterial, in: Capsule()).padding()
+                .accessibilityLabel("图片正在导入，请完成后再保存。")
+                .allowsHitTesting(false)
+        } else if queue.errorMessage != nil {
+            Text("图片没能添加，请重试").font(.caption).foregroundStyle(.red)
+                .padding(10).background(.regularMaterial, in: Capsule()).padding()
+                .allowsHitTesting(false)
+        }
     }
 }

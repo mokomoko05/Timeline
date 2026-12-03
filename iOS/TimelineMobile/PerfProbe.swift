@@ -318,6 +318,7 @@ enum PerfProbe {
             ("关闭工作板收藏", { send("boardFavoritesClose") }),
             ("打开工作板", { send("openBoard") }),
             ("编辑工作板并保存", { send("boardEditAndSave") }),
+            ("粘贴图片到工作板", { send("boardPasteImage") }),
             ("返回工作板列表", { send("boardBack") }),
             ("打开同步设置", { switchTab(.settings) }),
             ("打开时区列表", { send("openTimeZones") }),

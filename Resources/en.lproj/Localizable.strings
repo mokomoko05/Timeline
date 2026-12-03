@@ -1074,6 +1074,7 @@
 "%lld 字" = "%lld characters";
 "换回这个版本" = "Restore This Version";
 "插入模板、版本历史" = "Templates and version history";
+"添加图片、插入模板、版本历史" = "Images, templates, and version history";
 "恢复日志" = "Restore Entry";
 "恢复工作板" = "Restore Board";
 "恢复工作板版本" = "Restore Board Version";

@@ -402,6 +402,10 @@ struct BoardContentView: View {
                     // 折叠块最常用，单独一个按钮一下就能插入；整页模板收在 + 里。
                     headerButton("chevron.down.square", "插入折叠内容（details / summary）") { insertTemplate(.disclosure) }
                     Menu {
+                        Button {
+                            navigation.editorSession(for: board, store: store).chooseImages()
+                        } label: { Label("添加图片", systemImage: "photo.badge.plus") }
+                        Divider()
                         templateItem("论文阅读", systemImage: "book.closed", template: .paper)
                         templateItem("会议议程", systemImage: "list.bullet", template: .meeting)
                         Divider()
@@ -414,7 +418,7 @@ struct BoardContentView: View {
                     }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                     .tint(Palette.muted).foregroundStyle(Palette.muted)
-                    .help("插入模板、版本历史").accessibilityLabel("插入模板、版本历史")
+                    .help("添加图片、插入模板、版本历史").accessibilityLabel("添加图片、插入模板、版本历史")
                     headerButton("chevron.left.forwardslash.chevron.right",
                                  navigation.rawSource ? "回到所见即所得编辑" : "显示完整 Markdown 源码",
                                  active: navigation.rawSource) { setRawSource(!navigation.rawSource) }
@@ -528,6 +532,7 @@ private struct BoardEditorArea: View {
                                 browseOnly: navigation.browseOnly)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+            ImageImportStatus(queue: liveEditor.imageImports)
         }
         .onDisappear { liveEditor.flush() }
     }

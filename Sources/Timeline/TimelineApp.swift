@@ -506,7 +506,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func installKeyboardNavigation() {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
-            return MainActor.assumeIsolated { self.handleControlZ(event) || self.handleKey(event) } ? nil : event
+            let handled = MainActor.assumeIsolated {
+                let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+                if modifiers == .command, event.charactersIgnoringModifiers == "v",
+                   BoardLiveEditorSession.active?.pasteImages() == true { return true }
+                return self.handleControlZ(event) || self.handleKey(event)
+            }
+            return handled ? nil : event
         }
     }
 

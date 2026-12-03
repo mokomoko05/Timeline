@@ -1398,14 +1398,14 @@ public final class JournalStore: ObservableObject {
 
     /// 导出为文件夹：journal.json 加上被引用的全部图片。
     public func prepareImageExport() async throws {
-        for name in referencedImageNames(in: days).sorted() {
+        for name in documentSnapshot.referencedImageNames.sorted() {
             if FileManager.default.fileExists(atPath: imagesDirectory.appendingPathComponent(name).path) { continue }
             guard try await fetchImage?(name) == true else { throw ImageExportError.unavailable }
         }
     }
 
     public func exportFolder(to folder: URL) throws {
-        let names = referencedImageNames(in: days)
+        let names = documentSnapshot.referencedImageNames
         // 按需下载后，备份不能静默漏掉还在云端的原图。
         guard names.allSatisfy({ FileManager.default.fileExists(atPath: imagesDirectory.appendingPathComponent($0).path) }) else {
             throw ImageExportError.unavailable
@@ -1436,14 +1436,10 @@ public final class JournalStore: ObservableObject {
         return copied
     }
 
-    private func referencedImageNames(in days: [String: DayEntry]) -> Set<String> {
-        Set(days.values.flatMap { $0.logs.flatMap(\.images) + $0.logDraftImages }).union(imagesInRecentlyDeleted)
-    }
-
     /// 删除不再被当前数据、每日快照和上次启动备份引用的图片，之后撤销或恢复备份仍然安全。
     public func unusedImageNames() -> [String] {
         Self.unusedImageNames(imagesDirectory: imagesDirectory, backupURL: backupURL,
-                              backupsDirectory: backupsDirectory, keeping: referencedImageNames(in: days))
+                              backupsDirectory: backupsDirectory, keeping: documentSnapshot.referencedImageNames)
     }
 
     nonisolated private static func unusedImageNames(imagesDirectory: URL, backupURL: URL,
@@ -1461,7 +1457,7 @@ public final class JournalStore: ObservableObject {
 
     /// 云端清理也必须保护本机草稿、最近删除和可恢复备份中的图片。
     func retainedImagesForSync() async -> Set<String>? {
-        let keep = referencedImageNames(in: days)
+        let keep = documentSnapshot.referencedImageNames
         let backup = backupURL, backups = backupsDirectory
         return await Task.detached(priority: .utility) {
             var result = keep
@@ -1477,6 +1473,7 @@ public final class JournalStore: ObservableObject {
                 if let object = value as? [String: Any] {
                     for (key, child) in object {
                         if ["images", "logDraftImages"].contains(key), let names = child as? [String] { result.formUnion(names) }
+                        else if key == "markdown", let markdown = child as? String { result.formUnion(BoardImage.names(in: markdown)) }
                         else { collect(child) }
                     }
                 } else if let array = value as? [Any] { for child in array { collect(child) } }
@@ -1496,12 +1493,12 @@ public final class JournalStore: ObservableObject {
         guard !isReadOnly else { return 0 }
         let savedAt = lastSaved
         let images = imagesDirectory, backup = backupURL, backups = backupsDirectory
-        let keep = referencedImageNames(in: days)
+        let keep = documentSnapshot.referencedImageNames
         let unused = await Task.detached(priority: .utility) {
             Self.unusedImageNames(imagesDirectory: images, backupURL: backup, backupsDirectory: backups, keeping: keep)
         }.value
         guard !Task.isCancelled, lastSaved == savedAt, !isReadOnly else { return 0 }
-        let current = referencedImageNames(in: days)
+        let current = documentSnapshot.referencedImageNames
         return removeImageFiles(unused.filter { !current.contains($0) }, olderThan: age, now: now)
     }
 

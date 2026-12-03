@@ -459,6 +459,37 @@ class OpenLinkWidget extends WidgetType {
   ignoreEvent() { return true; }
 }
 
+class BoardImageWidget extends WidgetType {
+  constructor(url, alt) { super(); this.url = url; this.alt = alt; }
+  eq(other) { return other.url === this.url && other.alt === this.alt; }
+  toDOM() {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "cm-board-image";
+    button.setAttribute("aria-label", this.alt || labels.openImage || "浏览图片");
+    const image = document.createElement("img");
+    image.alt = this.alt || labels.image || "图片";
+    image.draggable = false;
+    button.append(image);
+    const local = /^timeline-image:([a-f0-9]{64}\.[a-z0-9]+)$/.exec(this.url);
+    if (local) {
+      image.dataset.imageName = local[1];
+      post({kind: "imagePreview", key: currentKey, name: local[1]});
+    } else {
+      image.referrerPolicy = "no-referrer";
+      image.src = this.url;
+    }
+    button.addEventListener("mousedown", event => event.preventDefault());
+    button.addEventListener("click", event => {
+      event.preventDefault();
+      if (local) post({kind: "openImage", key: currentKey, name: local[1]});
+      else post({kind: "open", url: this.url});
+    });
+    return button;
+  }
+  ignoreEvent() { return true; }
+}
+
 // 代码块的正文（不含围栏），点复制时按按钮所在的位置现找：正文改了、前面插了字，按钮不用重画。
 function codeBody(position) {
   const state = view.state, code = state.field(live, false)?.blocks.codes.find(code => code.from === position);
@@ -1185,6 +1216,17 @@ function inlineDecorations(view) {
             hide(closing.from, node.to);
           }
         }
+      } else if (name === "Image" && boardImages) {
+        const destination = node.node.getChild("URL");
+        const closing = node.node.getChildren("LinkMark").find(mark => state.doc.sliceString(mark.from, mark.to) === "]");
+        if (!selection && destination && closing && state.doc.lineAt(node.from).to >= node.to) {
+          const url = decodeEntities(state.doc.sliceString(destination.from, destination.to).replace(/^<|>$/g, ""));
+          if (/^https?:\/\//i.test(url) || /^timeline-image:[a-f0-9]{64}\.[a-z0-9]+$/.test(url)) {
+            const alt = state.doc.sliceString(node.from + 2, closing.from);
+            ranges.push(Decoration.replace({widget: new BoardImageWidget(url, alt)}).range(node.from, node.to));
+          }
+        }
+        return false;
       }
     }});
   }
@@ -1237,17 +1279,52 @@ function reportHistory(state) {
 }
 
 let acceptsImages = false;
+let boardImages = false;
+let nextImageInsertion = 0;
+const reserveImage = StateEffect.define();
+const finishImage = StateEffect.define();
+const imageInsertions = StateField.define({
+  create: () => new Map(),
+  update(value, transaction) {
+    if (!value.size && !transaction.effects.some(effect => effect.is(reserveImage))) return value;
+    const next = new Map(value);
+    if (transaction.docChanged) {
+      for (const [id, range] of next) {
+        const to = transaction.changes.mapPos(range.to, 1);
+        const from = transaction.changes.touchesRange(range.from, range.to) ? to : transaction.changes.mapPos(range.from, 1);
+        next.set(id, {from, to});
+      }
+    }
+    for (const effect of transaction.effects) {
+      if (effect.is(reserveImage)) next.set(effect.value.id, effect.value.range);
+      if (effect.is(finishImage)) next.delete(effect.value);
+    }
+    return next;
+  }
+});
+
+function reserveImageInsertion(position) {
+  if (!view || !boardImages || view.state.readOnly || composing || view.composing) return null;
+  const id = ++nextImageInsertion;
+  const range = position == null ? view.state.selection.main : {from: position, to: position};
+  view.dispatch({effects: reserveImage.of({id, range})});
+  return id;
+}
+
 function takeImages(event, data) {
-  if (!acceptsImages) return false;
+  if (!acceptsImages || view.state.readOnly) return false;
   const files = [...(data?.files ?? [])].filter(file => file.type.startsWith("image/"));
   if (!files.length) return false;
+  const key = currentKey;
+  const insertion = boardImages ? reserveImageInsertion(event.type === "drop" ? view.posAtCoords({x: event.clientX, y: event.clientY}) : null) : null;
+  if (boardImages && insertion == null) return false;
   event.preventDefault();
   Promise.all(files.map(file => new Promise(resolve => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result).split(",")[1] ?? "");
     reader.onerror = () => resolve("");
     reader.readAsDataURL(file);
-  }))).then(images => post({kind: "images", images: images.filter(Boolean)}));
+  }))).then(images => post({kind: "images", key, insertion, images: images.filter(Boolean)}));
   return true;
 }
 
@@ -1284,7 +1361,7 @@ function commit() {
 function editorExtensions(config) {
   return [history(), drawSelection({cursorBlinkRate: 0}), rectangularSelection(), EditorView.lineWrapping,
           indentOnInput(), bracketMatching(), markdown({base: markdownLanguage}), syntaxHighlighting(highlighting),
-          focused, compositionState,
+          focused, compositionState, imageInsertions,
           livePreview.of(config.sourceMode ? [] : livePreviewExtensions),
           editable.of(editability(config.readOnly)),
           // 撤销 / 重做：没有可撤销的也吞掉按键，不落到应用别处的撤销上。
@@ -1316,10 +1393,10 @@ function editorExtensions(config) {
             if (update.docChanged && !update.transactions.some(transaction => transaction.annotation(external))) scheduleChange();
           }),
           EditorView.domEventHandlers({
-            // 就地编辑日志时图片加到这一条上；文件拖到编辑器上也不会让网页跳走。
+            // 笔记收附件，工作板在原光标或拖放位置插入 Markdown 图片。
             paste(event) { return takeImages(event, event.clipboardData); },
             dragover(event) {
-              if (!acceptsImages || !event.dataTransfer?.types.includes("Files")) return false;
+              if (!acceptsImages || view.state.readOnly || !event.dataTransfer?.types.includes("Files")) return false;
               event.preventDefault();
               return true;
             },
@@ -1428,6 +1505,7 @@ window.boardEditor = {
   configure(config) {
     if (config.labels) labels = config.labels;
     acceptsImages = !!config.acceptsImages;
+    boardImages = !!config.boardImages;
     // 就地编辑的网页只用来就地编辑：在建编辑器之前定下来，第一次排版就是就地编辑的样子。
     if (!view && config.inline) inline = true;
     document.documentElement.classList.toggle("dark", !!config.dark);
@@ -1496,6 +1574,51 @@ window.boardEditor = {
   blur() { view.contentDOM.blur(); },
 
   snapshot,
+  reserveImageInsertion(key) {
+    return key === currentKey ? reserveImageInsertion() : null;
+  },
+  insertImages(key, id, links) {
+    const active = key === currentKey;
+    const saved = active ? null : savedBoards.get(key);
+    const state = active ? view.state : saved?.state;
+    const range = state?.field(imageInsertions).get(id);
+    if (!range) return false;
+    const spec = {effects: finishImage.of(id)};
+    if (links.length) {
+      const doc = state.doc;
+      const prefix = range.from > 0 && !/\s/.test(doc.sliceString(range.from - 1, range.from)) ? " " : "";
+      const suffix = range.to < doc.length && !/\s/.test(doc.sliceString(range.to, range.to + 1)) ? " " : "";
+      const insert = prefix + links.join("\n") + suffix;
+      spec.changes = {from: range.from, to: range.to, insert};
+      spec.annotations = Transaction.userEvent.of("input.paste.image");
+      const selection = state.selection.main;
+      if (selection.from === range.from && selection.to === range.to) {
+        spec.selection = {anchor: range.from + insert.length};
+        spec.scrollIntoView = true;
+      }
+    }
+    if (active) {
+      if (view.state.readOnly || composing || view.composing) return false;
+      view.dispatch(spec);
+      commit();
+      return true;
+    }
+    if (links.length && state.readOnly) return false;
+    saved.state = state.update(spec).state;
+    post({kind: "commit", key, source: saved.state.doc.toString(), composing: false});
+    return true;
+  },
+  setImagePreview(key, name, source) {
+    if (key !== currentKey) return;
+    for (const image of view.contentDOM.querySelectorAll("img[data-image-name]")) {
+      if (image.dataset.imageName === name) image.src = source;
+    }
+  },
+  reloadImage(key, name) {
+    if (key === currentKey && [...view.contentDOM.querySelectorAll("img[data-image-name]")].some(image => image.dataset.imageName === name)) {
+      post({kind: "imagePreview", key, name});
+    }
+  },
   edit() {
     if (currentReadOnly) return;
     view.focus();

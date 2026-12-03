@@ -180,6 +180,8 @@ html.inline .cm-tok-function { color: #8250df; } html.inline.dark .cm-tok-functi
 .cm-table-block th { background: color-mix(in srgb, var(--ink) 8%, transparent); }
 .cm-table-block code { font-family: ui-monospace, Menlo, monospace; background: color-mix(in srgb, var(--ink) 8%, transparent); border-radius: 3px; }
 .cm-table-block a { color: var(--accent); text-decoration: underline; }
+.cm-board-image { display: inline-block; vertical-align: middle; max-width: 100%; padding: 0; margin: 4px 0; border: 0; background: transparent; color: var(--muted); cursor: zoom-in; }
+.cm-board-image img { display: block; max-width: 100%; max-height: 480px; object-fit: contain; border-radius: 6px; }
 /* 就地编辑：原生在表格后面还有一个空段落。 */
 html.inline .cm-table-block { padding: 0 0 calc(var(--m-line) + var(--m-gap)); line-height: var(--m-line); }
 html.inline .cm-table-block th, html.inline .cm-table-block td { padding-bottom: 6.5px; }

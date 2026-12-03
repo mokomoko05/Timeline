@@ -122,16 +122,21 @@ extension JournalStore {
 
     public func emptyRecentlyDeleted() { purgeDeleted(Set(recentlyDeleted.map(\.id))) }
 
-    /// 最近删除里的日志还引用着的图片：清理没用的图片时要留着。
+    /// 最近删除里仍被引用的图片。
     var imagesInRecentlyDeleted: Set<String> {
-        Set(recentlyDeleted.flatMap { item -> [String] in
-            if case .log(let log, _) = item.content { return log.images }
-            return []
-        })
+        Set(recentlyDeleted.flatMap(\.imageNames))
     }
 }
 
 extension DeletedItem {
+    var imageNames: [String] {
+        switch content {
+        case .log(let log, _): return log.images
+        case .board(let board): return BoardImage.names(in: board.markdown)
+        case .task: return []
+        }
+    }
+
     /// 列表里显示的一行字。
     public var title: String {
         switch content {

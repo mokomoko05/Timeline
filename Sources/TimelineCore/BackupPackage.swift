@@ -25,11 +25,6 @@ private struct BackupManifest: Codable {
 }
 
 private enum BackupFiles {
-    static func imageNames(_ document: JournalDocument) -> Set<String> {
-        var names = Set(document.days.values.flatMap { $0.logs.flatMap(\.images) + $0.logDraftImages })
-        for item in document.recentlyDeleted ?? [] { if case .log(let log, _) = item.content { names.formUnion(log.images) } }
-        return names
-    }
     static func safe(_ name: String) -> Bool { !name.isEmpty && !name.hasPrefix(".") && !name.contains("/") && !name.contains("\\") }
 
     static func validate(_ folder: URL) throws -> (JournalDocument, BackupPackagePreview) {
@@ -62,7 +57,7 @@ private enum BackupFiles {
             case .board(let board): guard item.id == board.id else { throw CocoaError(.fileReadCorruptFile) }
             }
         }
-        let names = imageNames(document)
+        let names = document.referencedImageNames
         let declared = Set(manifest.missingImages ?? [])
         guard declared.allSatisfy(safe), names.allSatisfy({ safe($0) && (manifest.files["Images/" + $0] != nil || declared.contains($0)) }) else { throw ImageExportError.unavailable }
         let missing = names.intersection(declared).filter { manifest.files["Images/" + $0] == nil }.count
@@ -94,7 +89,7 @@ extension JournalStore {
     /// 找不到的原图默认中止（`BackupPackageError.missingImages` 列出它们）；用户确认后可以不带它们导出，其余内容照常备份。
     public func createBackupPackage(allowingMissingImages: Bool = false) async throws -> URL {
         let document = documentSnapshot
-        var names = BackupFiles.imageNames(document)
+        var names = document.referencedImageNames
         var missing: [String] = []
         for name in names.sorted() {
             guard BackupFiles.safe(name) else { throw CocoaError(.fileReadInvalidFileName) }
@@ -138,7 +133,7 @@ extension JournalStore {
         let images = imagesDirectory
         try await Task.detached(priority: .utility) {
             try FileManager.default.createDirectory(at: images, withIntermediateDirectories: true)
-            for name in BackupFiles.imageNames(validated) {
+            for name in validated.referencedImageNames {
                 // 校验已确认：不在备份里的都是导出时声明过缺失的。
                 let source = staging.appendingPathComponent("Images").appendingPathComponent(name)
                 guard FileManager.default.fileExists(atPath: source.path) else { continue }
