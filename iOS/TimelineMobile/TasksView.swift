@@ -10,7 +10,6 @@ struct TasksView: View {
     @ObservedObject var feed: TabFeed
     let sync: SyncModel
     @State private var adding = false
-    @State private var scheduling: ScheduledTask?
     @State private var noting: UUID?
     @State private var query = ""
     @State private var expandedDone: Set<String> = []
@@ -77,7 +76,6 @@ struct TasksView: View {
             .safeAreaInset(edge: .bottom) { FocusBar() }
         }
         .environment(\.writeTaskNote, TaskNoteWriter { noting = $0 })
-        .sheet(item: $scheduling) { TaskEditSheet(store: store, id: $0.id, openTime: true) }
         .floatingEditor(isPresented: $adding) { AddTaskSheet(store: store) }
         .floatingEditor(item: $noting) { ComposeSheet(store: store, taskID: $0) }
     }
@@ -259,10 +257,6 @@ struct TasksView: View {
                         drop(item.id, rows: rows)
                     }
                     .frame(width: RailRow<EmptyView, EmptyView>.labelWidth + RailRow<EmptyView, EmptyView>.railWidth + 12, height: 48)
-                    .simultaneousGesture(TapGesture().onEnded { scheduling = item })
-                    .accessibilityLabel("设置任务时间")
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityAction { scheduling = item }
                 }
             }
         case .now(let date, _):
@@ -688,10 +682,6 @@ struct TaskCard: View, Equatable {
                 TaskMeta(task: task, notes: notes, hasBoard: hasBoard)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Button { sheet = .edit } label: {
-                Image(systemName: "slider.horizontal.3").foregroundStyle(Palette.muted)
-                    .frame(width: 32, height: 40).contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityLabel("编辑待办")
             Button {
                 withAnimation(Motion.adapt(.easeInOut(duration: 0.2))) { store.toggleTodo(item.id, on: item.date) }
             } label: {
@@ -775,6 +765,7 @@ struct TaskActions: View {
     var body: some View {
         let task = item.task
         Section {
+            Button { present(.edit) } label: { Label("编辑待办", systemImage: "slider.horizontal.3") }
             Button { store.toggleTodo(item.id, on: item.date); store.save() } label: {
                 Label(task.isDone ? "取消完成" : (task.isDropped ? "恢复" : "完成"), systemImage: task.completed ? "arrow.uturn.backward" : "checkmark.circle")
             }
@@ -819,10 +810,9 @@ struct TaskActions: View {
         }
         Section {
             Button { present(.note) } label: { Label("写笔记", systemImage: "square.and.pencil") }
-            Button { present(.edit) } label: { Label("任务设置…", systemImage: "slider.horizontal.3") }
-            if !task.isDone {
+            if !task.completed {
                 Button { store.dropTodo(item.id, on: item.date); store.save() } label: {
-                    Label(task.isDropped ? "恢复" : "放弃（留着记录）", systemImage: task.isDropped ? "arrow.uturn.backward.circle" : "nosign")
+                    Label("放弃（留着记录）", systemImage: "nosign")
                 }
             }
         }

@@ -49,6 +49,7 @@ struct NativeTaskHandle: NSViewRepresentable {
     var select: () -> Void = {}
     var reorder: TaskReorderHooks?
     var priorityItems: [RadialItem]?
+    var rowMenu: (() -> [TextMenuItem])?
     var priorityColor: NSColor?
     var dragOrigin: TaskDragOrigin = .taskList
 
@@ -61,6 +62,7 @@ struct NativeTaskHandle: NSViewRepresentable {
     }
     func updateNSView(_ view: TaskHandleView, context: Context) {
         view.priorityItems = priorityItems
+        view.rowMenu = rowMenu
         view.dragOrigin = dragOrigin
         view.priorityColor = priorityColor
         view.reorder = reorder
@@ -89,6 +91,7 @@ final class TaskHandleView: NSView, NSDraggingSource {
     private var available: Bool { taskID != nil }
     var reorder: TaskReorderHooks?
     var priorityItems: [RadialItem]?
+    var rowMenu: (() -> [TextMenuItem])?
     var priorityColor: NSColor?
     private var initialEvent: NSEvent?
 
@@ -149,7 +152,11 @@ final class TaskHandleView: NSView, NSDraggingSource {
         initialEvent = nil
         needsDisplay = true
         onSelect?()
-        PriorityPaletteController.shared.present(items: priorityItems, anchor: self)
+        if let rowMenu {
+            NSMenu.popUpContextMenu(.make(rowMenu()), with: event, for: self)
+        } else {
+            PriorityPaletteController.shared.present(items: priorityItems, anchor: self)
+        }
     }
 
     override func mouseUp(with event: NSEvent) {

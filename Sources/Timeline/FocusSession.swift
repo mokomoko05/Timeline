@@ -1554,62 +1554,8 @@ private struct PastedImageToken: View {
     }
 }
 
-/// 截止日期下方的专注入口：播放 / 结束状态和累计时间共用一个按钮。
-/// 每一行都有一个，所以不观察整个计时器（它每秒更新一次）：只订阅「正在专注哪个任务」，
-/// 走动的时间交给只在计时那一行出现的 `FocusRunningClock`。
-struct TaskFocusButton: View {
-    @Environment(\.typography) private var typography
-    let session: FocusSession
-    let task: ScheduledTask
-    @State private var running: Bool
-
-    init(session: FocusSession, task: ScheduledTask) {
-        self.session = session
-        self.task = task
-        _running = State(initialValue: session.active?.taskID == task.id)
-    }
-
-    private var total: TimeInterval { task.task.focusSeconds + (running ? session.elapsed : 0) }
-
-    var body: some View {
-        Button {
-            if running { session.stop(reason: "手动结束") }
-            else { session.start(task: task, url: FocusSession.link(in: task.task.title)) }
-        } label: {
-            // 紧凑的小胶囊：没有累计时间时只显示图标，计时中显示走动的时间。
-            HStack(spacing: 4) {
-                Image(systemName: running ? "stop.fill" : "play.fill")
-                    .font(.system(size: typography.pt(8), weight: .bold))
-                if running {
-                    FocusRunningClock(session: session, base: task.task.focusSeconds)
-                } else if total >= 1 {
-                    Text(FocusSession.brief(total))
-                }
-            }
-            .font(.system(size: typography.pt(10), weight: .medium)).monospacedDigit()
-            .lineLimit(1)
-            .padding(.horizontal, 7)
-            .frame(minWidth: typography.pt(24), minHeight: typography.pt(20))
-            .background(running ? Palette.danger.opacity(0.12) : Color.clear, in: Capsule())
-            .overlay(Capsule().strokeBorder(running ? Palette.danger.opacity(0.4) : Palette.line.opacity(0.8), lineWidth: Metrics.hairline))
-            .fixedSize()
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain).raisedOnHover(radius: 10)
-        .foregroundStyle(running ? Palette.danger : Palette.muted)
-        .help(running ? "结束专注计时" : "开始专注")
-        .accessibilityLabel(running ? "结束专注计时" : "开始专注")
-        .accessibilityValue(FocusSession.duration(total))
-        .accessibilityIdentifier("task-focus-" + task.id.uuidString)
-        .disabled(task.task.completed && !running)
-        .onReceive(session.$active.map { $0?.taskID }.removeDuplicates()) { id in
-            if running != (id == task.id) { running = id == task.id }
-        }
-    }
-}
-
 /// 正在计时的那一行里走动的时间：只有它每秒刷新。
-private struct FocusRunningClock: View {
+struct FocusRunningClock: View {
     @ObservedObject var session: FocusSession
     let base: TimeInterval
 

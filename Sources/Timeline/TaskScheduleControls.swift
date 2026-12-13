@@ -28,6 +28,7 @@ struct TaskPriorityButton: View {
     var dragOrigin: TaskDragOrigin = .taskList
     @Environment(\.taskReorder) private var reorder
     var select: () -> Void = {}
+    var rowMenu: (() -> [TextMenuItem])? = nil
     var items: [RadialItem] {
         TaskPriority.allCases.map { priority in
             RadialItem(id: priority.rawValue, symbol: "circle.fill", title: priority.title,
@@ -41,7 +42,7 @@ struct TaskPriorityButton: View {
                          select: select, reorder: reorder.map { model in
                              TaskReorderHooks(begin: { model.begin(task.id) }, update: { model.update($0) },
                                  end: { model.finish() }, cancel: { model.cancel() }, escaped: { model.hasEscaped($0) })
-                         }, priorityItems: items,
+                         }, priorityItems: items, rowMenu: rowMenu,
                          priorityColor: NSColor(PriorityMark(priority: task.priority).color), dragOrigin: dragOrigin)
             .frame(width: 18, height: 22)
             .help(dragOrigin == .calendar ? "拖到日历或左侧日期分组修改日期；拖到 No Due 清除日期；右键设置优先级" : "上下拖动排序，拖过哪个日期就改到哪天；横着拖出去可放到日历；右键设置优先级")
@@ -92,11 +93,11 @@ struct TaskDeadlineButton: View {
         return task.dueHasTime ? due.relativeLabel + " " + time(due) : due.relativeLabel
     }
 
-    /// 时间轴里没有日期的事项：平时留空，悬停时只出现一个日历小图标（不再每行写一遍「设置日期」）。
-    @State private var hovered = false
-    /// 所在的行被悬停 / 选中时也显示图标（整行都是触发区，不必对准这一小块）。
-    var rowActive = false
-    private var quietUndated: Bool { compact && task.dueDate == nil }
+    static func tint(for task: Todo) -> Color {
+        if !task.completed, let deadline = task.effectiveDeadline, deadline < Date() { return Palette.deadline }
+        return task.dueHasTime ? Palette.accent : Palette.muted
+    }
+
     private var timeHelp: String {
         if let range = task.timeRange {
             return range.start.timelineFormatted(date: .complete, time: .shortened) + " – " + range.end.timelineFormatted(date: .complete, time: .shortened)
@@ -106,21 +107,13 @@ struct TaskDeadlineButton: View {
 
     var body: some View {
         Button { showing = true } label: {
-            HStack(spacing: 3) {
-                if quietUndated {
-                    Image(systemName: "calendar.badge.plus").opacity(hovered || rowActive ? 1 : 0)
-                } else {
-                    if !compact { Image(systemName: task.dueHasTime ? "clock" : "calendar") }
-                    Text(compact && !stacksRange && task.timeRange != nil ? Self.time(task.timelineDate!) + "…" : Self.label(for: task, compact: compact))
-                }
-            }
+            Text(task.timeRange != nil && !stacksRange ? Self.time(task.timelineDate!) + "…" : Self.label(for: task, compact: compact))
                 .font(.system(size: compact ? 10 : 11, weight: .medium)).monospacedDigit()
-                .lineLimit(task.timeRange == nil || !compact ? 1 : nil).multilineTextAlignment(.trailing).fixedSize()
-                .foregroundStyle(!task.completed && task.effectiveDeadline.map({ $0 < Date() }) == true ? Palette.deadline : (task.dueHasTime ? Palette.accent : Palette.muted))
-                .padding(.horizontal, compact ? 2 : 4).padding(.vertical, 2)
+                .lineLimit(1).fixedSize()
+                .foregroundStyle(Self.tint(for: task))
+                .padding(.horizontal, 2).padding(.vertical, 2)
         }
         .buttonStyle(.plain).raisedOnHover(radius: 4).disabled(store.isReadOnly)
-        .onHover { hovered = $0 }
         .help(timeHelp)
         .accessibilityLabel(AppLocalized("截止日期与时间") + " " + Self.label(for: task))
         .accessibilityIdentifier("task-deadline-" + task.id.uuidString)

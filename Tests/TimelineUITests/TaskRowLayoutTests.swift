@@ -6,7 +6,50 @@ import TimelineCore
 
 @MainActor
 final class TaskRowLayoutTests: XCTestCase {
-    func testDeadlineAndCombinedFocusControlLeaveRoomForTheTitle() async throws {
+    func testTitleAndDragHandleShareTaskMenuWithoutShowingIt() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = JournalStore(directory: directory)
+        let item = try XCTUnwrap(store.addParsedTodo("Read #books", on: Date()))
+        let focus = FocusSession()
+        focus.store = store
+        let host = NSHostingView(rootView:
+            ManagedTaskRow(store: store, date: item.date, task: item.task, requestedEdit: .constant(nil), timeline: true)
+                .environmentObject(WorkspaceInteraction())
+                .environment(\.focusSession, focus)
+                .frame(width: 400))
+        let window = QuietWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 140),
+                                 styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.contentView = nil; window.close() }
+        window.contentView = host
+        window.setContentSize(host.fittingSize)
+        host.layoutSubtreeIfNeeded()
+        func find<T: NSView>(_ type: T.Type, in view: NSView) -> T? {
+            if let target = view as? T { return target }
+            for child in view.subviews {
+                if let target = find(type, in: child) { return target }
+            }
+            return nil
+        }
+        let title = try XCTUnwrap(find(InteractiveTaskText.self, in: host))
+        let handle = try XCTUnwrap(find(TaskHandleView.self, in: host))
+        let actions = title.menuItems
+        XCTAssertEqual(actions.map(\.title), handle.rowMenu?().map(\.title))
+        XCTAssertEqual(actions.first?.title, "编辑待办")
+        XCTAssertTrue(actions.contains { $0.title == "开始专注" })
+        XCTAssertTrue(actions.contains { $0.title == "打开工作板" })
+        XCTAssertTrue(actions.last?.destructive == true)
+        let priority = try XCTUnwrap(actions.firstIndex { $0.title == "优先级" })
+        let submenu = try XCTUnwrap(NSMenu.make(actions).item(at: priority)?.submenu)
+        XCTAssertEqual(submenu.numberOfItems, TaskPriority.allCases.count)
+        let high = try XCTUnwrap(TaskPriority.allCases.firstIndex(of: .high))
+        actions[priority].children[high].action()
+        XCTAssertEqual(store.locate(item.id)?.task.priority, .high)
+        XCTAssertFalse(RadialMenuController.shared.isOpen)
+    }
+
+    func testTaskRowLeavesRoomForTheTitle() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = JournalStore(directory: directory)

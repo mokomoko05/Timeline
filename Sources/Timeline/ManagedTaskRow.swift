@@ -26,7 +26,7 @@ struct ManagedTaskRow: View {
     var body: some View {
         HStack(spacing: 6) {
             if timeline {
-                TaskDeadlineButton(store: store, task: task, compact: true, rowActive: hovered || selected)
+                dateLabel
                 .frame(width: TaskTimelineLayout.timeWidth(typography), alignment: .trailing)
                 priorityControl
                     .frame(width: 22).frame(maxHeight: .infinity)
@@ -49,6 +49,8 @@ struct ManagedTaskRow: View {
             rowContent
         }
         .fixedSize(horizontal: false, vertical: true)
+        .contentShape(Rectangle())
+        .contextMenu { contextActions }
         .onHover { hovered = $0 }
         // 悬停、选中的过渡只作用在底色、描边、光晕这些装饰层上（见 decorationAnimation），
         // 整行（含原生文本）不进动画事务：拖动排序和选中时不再每帧重算整行。
@@ -61,7 +63,7 @@ struct ManagedTaskRow: View {
         TaskPriorityButton(store: store, task: task, select: {
             if interaction.selectedTaskID != task.id { interaction.suppressNextTaskScroll = true }
             selectTask()
-        })
+        }, rowMenu: { menuItems })
     }
 
     private var completedRow: some View {
@@ -81,31 +83,13 @@ struct ManagedTaskRow: View {
         .padding(.horizontal, 8)
     }
 
-    /// 截止日期（清单模式）、工作板与专注入口。
-    private var detailColumn: some View {
-        VStack(alignment: .trailing, spacing: 2) {
-            if !timeline { TaskDeadlineButton(store: store, task: task) }
-            if store.board(for: .task(task.id)) != nil {
-                BoardOpenButton(store: store, owner: .task(task.id)).font(.system(size: 10)).buttonStyle(.plain)
-            }
-            if let focus {
-                TaskFocusButton(session: focus, task: ScheduledTask(date: date, task: task))
-            }
-        }
-        .padding(.vertical, 2)
-        .frame(maxHeight: .infinity)
-    }
-
-    /// 标签与更多操作。
-    private var rowActions: some View {
-        HStack(spacing: 0) {
-            Button { editor = .details } label: {
-                Image(systemName: "slider.horizontal.3").frame(width: 22, height: 22)
-            }.buttonStyle(.plain).raisedOnHover(radius: 5).help("编辑待办").accessibilityLabel("编辑待办")
-            Button { editor = .tags } label: { MetadataSymbol(symbol: "#", active: !task.tags.isEmpty) }
-                .buttonStyle(.plain).raisedOnHover(radius: 5).help("标签").accessibilityLabel("标签")
-            RadialMenuButton(items: { radialItems }, help: "更多操作：笔记、标签、固定、放弃、删除")
-        }
+    /// 任务行只显示日期，未安排时保留时间轴的列宽。
+    private var dateLabel: some View {
+        Text(task.dueDate == nil ? "" : TaskDeadlineButton.label(for: task, compact: timeline))
+            .font(.system(size: timeline ? 10 : 11, weight: .medium)).monospacedDigit()
+            .multilineTextAlignment(.trailing).fixedSize()
+            .foregroundStyle(TaskDeadlineButton.tint(for: task))
+            .padding(.horizontal, 2)
     }
 
     private var completionButton: some View {
@@ -143,7 +127,7 @@ struct ManagedTaskRow: View {
                                       next: next, itemID: task.id, requestedEdit: $requestedEdit,
                                       prepare: selectTask, editDetails: { selectTask(); editor = .details }, menuItems: menuItems)
                     }
-                    if task.reminderMinutes != nil || task.repeatRule != .none || !task.tags.isEmpty || store.pinnedTask?.id == task.id || task.isDropped {
+                    if task.reminderMinutes != nil || task.repeatRule != .none || !task.tags.isEmpty || store.pinnedTask?.id == task.id || task.isDropped || task.focusSeconds >= 1 || store.focusTaskID == task.id {
                         HStack(spacing: 4) {
                             if task.isDropped { Label("已放弃", systemImage: "nosign") }
                             if store.pinnedTask?.id == task.id {
@@ -151,6 +135,12 @@ struct ManagedTaskRow: View {
                             }
                             if task.reminderMinutes != nil { Image(systemName: "bell") }
                             if task.repeatRule != .none { Image(systemName: "repeat") }
+                            if let focus, store.focusTaskID == task.id {
+                                Image(systemName: "timer").foregroundStyle(Palette.accent)
+                                FocusRunningClock(session: focus, base: task.focusSeconds).monospacedDigit()
+                            } else if task.focusSeconds >= 1 {
+                                Label(FocusSession.brief(task.focusSeconds), systemImage: "timer")
+                            }
                             TaskTagLine(tags: task.tags)
                         }
                         .font(.system(size: typography.pt(10))).lineLimit(1)
@@ -159,36 +149,11 @@ struct ManagedTaskRow: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                if !timeline { detailColumn }
+                if !timeline, task.dueDate != nil { dateLabel }
             }
-            // 先按内容确定高度，再让右列分配上下空间，避免 Spacer 撑高条目。
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
-            // 时间轴里的操作按钮悬停时浮在标题右侧，不占版面：标题能用满整行，悬停也不会让文字重排。
-            .overlay(alignment: .trailing) {
-                if timeline {
-                    HStack(spacing: 2) { detailColumn; rowActions }
-                        .padding(.leading, 22)
-                        // 只在左缘做一段渐隐，盖住被按钮压住的标题末尾；底色与这一行当前的底色一致，看不出边界。
-                        .background {
-                            ZStack {
-                                Palette.background
-                                (selected ? Palette.accent.opacity(0.11) : Palette.soft.opacity(0.45))
-                            }
-                            .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.3)],
-                                                 startPoint: .leading, endPoint: .trailing))
-                        }
-                        .opacity(hovered || selected ? 1 : 0)
-                        .animation(decorationAnimation, value: hovered || selected)
-                        .allowsHitTesting(hovered || selected)
-                        .accessibilityHidden(!hovered && !selected)
-                }
-            }
-            HStack(spacing: 0) {
-                if !timeline { rowActions }
-                completionButton
-            }
-            .fixedSize()
+            completionButton.fixedSize()
         }
         .padding(.horizontal, 6).padding(.vertical, compact ? 4 : 7)
         .background {
@@ -237,15 +202,6 @@ struct ManagedTaskRow: View {
         }
         .contentShape(RoundedRectangle(cornerRadius: 8))
         .simultaneousGesture(TapGesture().onEnded { selectTask() })
-        .contextMenu {
-            ForEach(Array(menuItems.enumerated()), id: \.offset) { _, item in
-                if item.separator { Divider() } else {
-                    Button(role: item.destructive ? .destructive : nil, action: item.action) {
-                        if let symbol = item.symbol { Label(LocalizedStringKey(item.title), systemImage: symbol) } else { Text(LocalizedStringKey(item.title)) }
-                    }
-                }
-            }
-        }
         .popover(isPresented: Binding(get: { editor != nil }, set: { if !$0 { editor = nil } }), arrowEdge: .leading) {
             TaskDetailsView(store: store, task: task, openTime: editor == .deadline, openTags: editor == .tags)
         }
@@ -259,71 +215,96 @@ struct ManagedTaskRow: View {
         .disabled(store.isReadOnly)
     }
 
-    /// 环形菜单里的操作（也是右键菜单的内容）。
-    private var radialItems: [RadialItem] {
-        let noteCount = store.noteCount(for: task.id)
-        var items: [RadialItem] = [
-            RadialItem(id: "edit", symbol: "slider.horizontal.3", title: "编辑待办", action: {
-                selectTask()
-                NotificationCenter.default.post(name: .timelineCommitEditing, object: nil)
-                editor = .details
-            }),
-            RadialItem(id: "board", symbol: "list.bullet.rectangle", title: "打开工作板", action: {
-                selectTask()
-                BoardWindowController.shared.show(store: store, owner: .task(task.id))
-            }),
-            RadialItem(id: "notes", symbol: noteCount > 0 ? "note.text" : "square.and.pencil",
-                       title: noteCount > 0 ? AppLocalizedFormat("打开笔记（%lld 条）", noteCount) : "写笔记", active: noteCount > 0, action: {
-                selectTask()
-                NotificationCenter.default.post(name: .timelineCommitEditing, object: nil)
-                commands?.send(.notesForTask(task.id))
-            }),
-            RadialItem(id: "tag", symbol: task.tags.isEmpty ? "tag" : "tag.fill", title: "标签", active: !task.tags.isEmpty, action: {
-                selectTask()
-                NotificationCenter.default.post(name: .timelineCommitEditing, object: nil)
-                editor = .tags
-            }),
-        ]
-        if !task.completed {
-            let pinned = store.pinnedTask?.id == task.id
-            items.append(RadialItem(id: "pin", symbol: pinned ? "pin.fill" : "pin", title: pinned ? "取消固定" : "固定为当前待办", active: pinned, action: {
-                store.pinTask(pinned ? nil : task.id)
-            }))
+    /// SwiftUI 的行、AppKit 的标题和拖动圆点使用同一份菜单。
+    private var contextActions: some View {
+        ForEach(Array(menuItems.enumerated()), id: \.offset) { _, item in
+            if item.separator {
+                Divider()
+            } else if !item.children.isEmpty {
+                Menu {
+                    ForEach(Array(item.children.enumerated()), id: \.offset) { _, child in
+                        menuButton(child)
+                    }
+                } label: {
+                    Label(LocalizedStringKey(item.title), systemImage: item.symbol ?? "flag")
+                }
+            } else {
+                menuButton(item)
+            }
         }
-        if !task.isDone {
-            items.append(RadialItem(id: "drop", symbol: task.isDropped ? "arrow.uturn.backward.circle" : "nosign",
-                                    title: task.isDropped ? "恢复" : "放弃（留着记录）", action: {
-                NotificationCenter.default.post(name: .timelineCommitEditing, object: nil)
-                store.dropTodo(task.id, on: date)
-            }))
+    }
+
+    private func menuButton(_ item: TextMenuItem) -> some View {
+        Button(role: item.destructive ? .destructive : nil, action: item.action) {
+            if let symbol = item.symbol { Label(LocalizedStringKey(item.title), systemImage: symbol) }
+            else { Text(LocalizedStringKey(item.title)) }
         }
-        items.append(RadialItem(id: "delete", symbol: "trash", title: "删除 · ⌘Z 撤销", destructive: true, action: {
-            NotificationCenter.default.post(name: .timelineCommitEditing, object: nil)
-            store.deleteTodo(task.id, on: date)
-            if interaction.selectedTaskID == task.id { interaction.selectedTaskID = nil }
-        }))
-        return items
+    }
+
+    private func edit(_ kind: TaskPopoverRequest.Kind) {
+        selectTask()
+        NotificationCenter.default.post(name: .timelineCommitEditing, object: nil)
+        editor = kind
     }
 
     private var menuItems: [TextMenuItem] {
         guard !store.isReadOnly else { return [] }
-        var list = radialItems.map { TextMenuItem(title: $0.title, symbol: $0.symbol, destructive: $0.destructive, action: $0.action) }
-        if task.completed {
-            list.insert(TextMenuItem(title: task.isDropped ? "恢复" : "取消完成", symbol: "arrow.uturn.backward", action: {
-                withAnimation(Motion.quick) { store.toggleTodo(task.id, on: date) }
-            }), at: 0)
-        }
-        list.insert(TextMenuItem(title: "截止日期与时间…（D）", symbol: "calendar.badge.clock", action: {
-            selectTask()
-            NotificationCenter.default.post(name: .timelineCommitEditing, object: nil)
-            editor = .deadline
-        }), at: 1)
-        list.insert(contentsOf: TaskPriority.allCases.map { priority in
+        let priorities = TaskPriority.allCases.map { priority in
             TextMenuItem(title: priority.title, symbol: task.priority == priority ? "checkmark" : nil,
                          action: { store.setPriority(priority, for: task.id) })
-        }, at: 0)
-        // 删除前面加一条分隔线。
-        if let last = list.indices.last, list.count > 1 { list.insert(.divider, at: last) }
+        }
+        var list: [TextMenuItem] = [
+            TextMenuItem(title: "编辑待办", symbol: "slider.horizontal.3", action: { edit(.details) }),
+            TextMenuItem(title: "截止日期与时间…（D）", symbol: "calendar.badge.clock", action: { edit(.deadline) }),
+            TextMenuItem(title: "标签", symbol: "tag", action: { edit(.tags) }),
+            TextMenuItem(title: "优先级", symbol: "flag", children: priorities),
+            .divider
+        ]
+        if let focus, !task.completed {
+            let running = focus.active?.taskID == task.id
+            list.append(TextMenuItem(title: running ? "结束专注计时" : "开始专注", symbol: running ? "stop.circle" : "play.circle", action: {
+                guard let current = store.locate(task.id), !current.task.completed else { return }
+                if running {
+                    if focus.active?.taskID == task.id { focus.stop(reason: "手动结束") }
+                } else {
+                    focus.start(task: current, url: FocusSession.link(in: current.task.title))
+                }
+            }))
+        }
+        if let commands {
+            let count = store.noteCount(for: task.id)
+            list.append(TextMenuItem(title: count > 0 ? AppLocalizedFormat("打开笔记（%lld 条）", count) : "写笔记",
+                                     symbol: count > 0 ? "note.text" : "square.and.pencil", action: {
+                selectTask()
+                NotificationCenter.default.post(name: .timelineCommitEditing, object: nil)
+                commands.send(.notesForTask(task.id))
+            }))
+        }
+        list.append(TextMenuItem(title: "打开工作板", symbol: "list.bullet.rectangle", action: {
+            selectTask()
+            BoardWindowController.shared.show(store: store, owner: .task(task.id))
+        }))
+        if !task.completed {
+            let pinned = store.pinnedTask?.id == task.id
+            list.append(TextMenuItem(title: pinned ? "取消固定" : "固定为当前待办", symbol: pinned ? "pin.slash" : "pin",
+                                     action: { store.pinTask(pinned ? nil : task.id) }))
+        }
+        list.append(.divider)
+        if task.completed {
+            list.append(TextMenuItem(title: task.isDropped ? "恢复" : "取消完成", symbol: "arrow.uturn.backward", action: {
+                withAnimation(Motion.quick) { store.toggleTodo(task.id, on: date) }
+            }))
+        } else {
+            list.append(TextMenuItem(title: "放弃（留着记录）", symbol: "nosign", action: {
+                NotificationCenter.default.post(name: .timelineCommitEditing, object: nil)
+                store.dropTodo(task.id, on: date)
+            }))
+        }
+        list.append(TextMenuItem(title: "删除 · ⌘Z 撤销", symbol: "trash", destructive: true, action: {
+            NotificationCenter.default.post(name: .timelineCommitEditing, object: nil)
+            store.deleteTodo(task.id, on: date)
+            if interaction.selectedTaskID == task.id { interaction.selectedTaskID = nil }
+        }))
         return list
     }
 
