@@ -57,16 +57,11 @@ struct DeadlineSelectionView: View {
     var showsTimeToggle: Bool
     var dateTitle: String
     var showsShortcuts = true
-    @Environment(\.locale) private var locale
-    @AppStorage(Prefs.weekStartsSunday) private var sundayFirst = false
-    @State private var month: Date
-
     init(due: Binding<Date>, timed: Binding<Bool>, showsTimeToggle: Bool = true, showsShortcuts: Bool = true, dateTitle: String = "截止日期") {
         _due = due; _timed = timed
         self.showsTimeToggle = showsTimeToggle
         self.showsShortcuts = showsShortcuts
         self.dateTitle = dateTitle
-        _month = State(initialValue: JournalDates.monthStart(due.wrappedValue))
     }
 
     var body: some View {
@@ -107,11 +102,24 @@ struct DeadlineSelectionView: View {
                     Text("全天任务，在当天结束时截止").font(.system(size: 11)).foregroundStyle(Palette.muted)
                 }
             }.frame(height: 62, alignment: .top)
-            calendar
+            DeadlineMonthPicker(due: $due)
         }
         .frame(width: 280)
-        .onChange(of: due) { value in month = JournalDates.monthStart(value) }
         .foregroundStyle(Palette.ink).tint(Palette.accent)
+    }
+}
+
+struct DeadlineMonthPicker: View {
+    @Binding var due: Date
+    let didPick: () -> Void
+    @Environment(\.locale) private var locale
+    @AppStorage(Prefs.weekStartsSunday) private var sundayFirst = false
+    @State private var month: Date
+
+    init(due: Binding<Date>, didPick: @escaping () -> Void = {}) {
+        _due = due
+        self.didPick = didPick
+        _month = State(initialValue: JournalDates.monthStart(due.wrappedValue))
     }
 
     private var weekdays: [String] {
@@ -120,7 +128,7 @@ struct DeadlineSelectionView: View {
         return (0..<7).map { symbols[($0 + start) % 7] }
     }
 
-    private var calendar: some View {
+    var body: some View {
         VStack(spacing: 5) {
             HStack {
                 Button { shiftMonth(-1) } label: { Image(systemName: "chevron.left").frame(width: 24, height: 24) }
@@ -139,10 +147,12 @@ struct DeadlineSelectionView: View {
             DayGrid(month: month, due: due, weekStart: sundayFirst ? 1 : 2) { day in
                 NSApp.keyWindow?.makeFirstResponder(nil)
                 due = DeadlineSelection.day(day, keepingTime: due)
+                didPick()
             }
             .frame(height: 178, alignment: .top)
         }
         .buttonStyle(.plain)
+        .onChange(of: due) { month = JournalDates.monthStart($0) }
     }
 
     private func shiftMonth(_ delta: Int) {
@@ -326,14 +336,26 @@ struct DeadlineClockPicker: View {
     }
 }
 
-/// 普通文本框不带系统日历弹窗。时、分分别输入，编辑回调始终保留当前 AM/PM。
+/// 第一次点时间时选中整段，直接键入即可替换。再点可以精调某一位。
+private final class TaskClockTextField: NSTextField {
+    override func mouseDown(with event: NSEvent) {
+        if currentEditor() == nil, event.clickCount == 1 {
+            selectText(nil)
+        } else {
+            super.mouseDown(with: event)
+        }
+    }
+}
+
+/// 普通文本框不带系统日历弹窗。
 struct DeadlineTextInput: NSViewRepresentable {
-    enum Component { case day, hour, hour24, minute }
+    enum Component { case day, hour, hour24, minute, clock24 }
     @Binding var due: Date
     let component: Component
+    var fieldLabel: String? = nil
 
     func makeNSView(context: Context) -> NSTextField {
-        let field = NSTextField()
+        let field = component == .clock24 ? TaskClockTextField() : NSTextField()
         field.delegate = context.coordinator
         field.isBordered = false
         field.isBezeled = true
@@ -341,7 +363,7 @@ struct DeadlineTextInput: NSViewRepresentable {
         field.focusRingType = .default
         field.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
         field.alignment = component == .day ? .left : .center
-        field.setAccessibilityLabel(AppLocalized(component == .day ? "截止日期" : (component == .minute ? "分钟" : "小时")))
+        field.setAccessibilityLabel(AppLocalized(fieldLabel ?? (component == .day ? "截止日期" : (component == .minute ? "分钟" : "小时"))))
         return field
     }
 
@@ -354,6 +376,7 @@ struct DeadlineTextInput: NSViewRepresentable {
         let calendar = JournalDates.calendar
         switch component {
         case .day: return JournalDates.key(due)
+        case .clock24: return TaskDeadlineButton.time(due)
         case .hour:
             let hour = calendar.component(.hour, from: due) % 12
             return String(format: "%02d", hour == 0 ? 12 : hour)
@@ -364,6 +387,9 @@ struct DeadlineTextInput: NSViewRepresentable {
 
     func apply(_ text: String) {
         switch component {
+        case .clock24:
+            guard let time = clockValue(text) else { return }
+            due = time
         case .day:
             if let day = JournalDates.date(for: text) { due = DeadlineSelection.day(day, keepingTime: due) }
         case .hour:
@@ -378,6 +404,16 @@ struct DeadlineTextInput: NSViewRepresentable {
         }
     }
 
+    /// 可以连续键入 930、1430 或粘贴 14:30。未输入完整前不移动时间段。
+    func clockValue(_ text: String) -> Date? {
+        let input = text.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "：", with: ":")
+        let digits = input.replacingOccurrences(of: ":", with: "")
+        guard (3...4).contains(digits.count), digits.allSatisfy(\.isNumber),
+              input == digits || input == String(digits.dropLast(2)) + ":" + digits.suffix(2),
+              let h = Int(digits.dropLast(2)), h < 24, let m = Int(digits.suffix(2)), m < 60 else { return nil }
+        return JournalDates.calendar.date(bySettingHour: h, minute: m, second: 0, of: due)
+    }
+
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     final class Coordinator: NSObject, NSTextFieldDelegate {
@@ -385,11 +421,19 @@ struct DeadlineTextInput: NSViewRepresentable {
         init(_ parent: DeadlineTextInput) { self.parent = parent }
         func controlTextDidChange(_ notification: Notification) {
             guard let field = notification.object as? NSTextField else { return }
+            if parent.component == .clock24 {
+                field.textColor = parent.clockValue(field.stringValue) == nil ? .systemRed : .labelColor
+                return
+            }
             parent.apply(field.stringValue)
         }
         func controlTextDidEndEditing(_ notification: Notification) {
             guard let field = notification.object as? NSTextField else { return }
-            // 有效输入已在变更时写入；失焦只规范显示，避免旧文字覆盖刚点选的日期或 AM/PM。
+            if parent.component == .clock24 {
+                parent.apply(field.stringValue)
+                field.textColor = .labelColor
+            }
+            // 其他有效输入已在变更时写入；失焦只规范显示，避免旧文字覆盖刚点选的日期或 AM/PM。
             field.stringValue = parent.display
         }
     }

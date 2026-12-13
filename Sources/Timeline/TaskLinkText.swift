@@ -272,7 +272,6 @@ struct TextMenuItem {
     var symbol: String?
     var destructive = false
     var separator = false
-    var children: [TextMenuItem] = []
     var action: () -> Void = {}
 
     static let divider = TextMenuItem(separator: true)
@@ -295,7 +294,6 @@ extension NSMenu {
             let entry = NSMenuItem(title: AppLocalized(item.title), action: #selector(MenuActionTarget.fire), keyEquivalent: "")
             entry.target = target
             entry.representedObject = target
-            if !item.children.isEmpty { entry.submenu = make(item.children) }
             if let symbol = item.symbol { entry.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
             menu.addItem(entry)
         }

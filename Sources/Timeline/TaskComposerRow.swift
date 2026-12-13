@@ -108,6 +108,7 @@ private struct DraftDeadlineEditor: View {
                 Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("保存") {
                     NSApp.keyWindow?.makeFirstResponder(nil)
+                    guard timing.isValid else { return }
                     options.overridesDeadline = true; options.dueDate = timing.end; options.dueHasTime = timing.hasTime; options.startDate = timing.startDate
                     dismiss()
                 }.keyboardShortcut(.defaultAction).disabled(!timing.isValid)

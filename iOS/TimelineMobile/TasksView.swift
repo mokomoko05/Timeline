@@ -714,7 +714,7 @@ struct TaskCard: View, Equatable {
 
 /// 长按菜单打开的面板。
 enum TaskSheet: String, Identifiable {
-    case date, edit, note, focus
+    case edit, note, focus
     var id: String { rawValue }
 }
 
@@ -725,7 +725,6 @@ struct TaskSheetView: View {
 
     var body: some View {
         switch sheet {
-        case .date: TaskEditSheet(store: store, id: id, openTime: true)
         case .edit: TaskEditSheet(store: store, id: id)
         case .note: ComposeSheet(store: store, taskID: id)
         case .focus: FocusStartSheet(store: store, taskID: id)
@@ -755,7 +754,7 @@ struct TaskMeta: View {
     }
 }
 
-/// 长按菜单：和 Mac 右键菜单一样的操作，外加改日期和开始专注。
+/// 长按菜单保留独立动作。需要编辑字段时进入同一份草稿。
 struct TaskActions: View {
     @ObservedObject var store: JournalStore
     @EnvironmentObject private var focus: FocusTimer
@@ -778,30 +777,10 @@ struct TaskActions: View {
             }
         }
         Section {
-            Menu {
-                Button { setDay(0) } label: { Label("今天", systemImage: "sun.max") }
-                Button { setDay(1) } label: { Label("明天", systemImage: "sunrise") }
-                Button { setDay(nextMondayOffset) } label: { Label("下周一", systemImage: "calendar.badge.plus") }
-                Button { postpone() } label: { Label("推后一天", systemImage: "arrow.turn.down.right") }
-                Button { present(.date) } label: { Label("选择日期和时间…", systemImage: "calendar") }
-                if task.dueDate != nil {
-                    Button(role: .destructive) { store.setDeadline(item.id, to: nil); store.save() } label: {
-                        Label("清除截止日期", systemImage: "calendar.badge.minus")
-                    }
-                }
-            } label: {
-                Label("任务时间", systemImage: "calendar.badge.clock")
-            }
-            Menu {
-                ForEach(TaskPriority.allCases) { priority in
-                    Button { store.setPriority(priority, for: item.id); store.save() } label: {
-                        if task.priority == priority { Label(L(priority.title), systemImage: "checkmark") } else { Text(L(priority.title)) }
-                    }
-                }
-            } label: {
-                Label("优先级", systemImage: "flag")
-            }
             if !task.completed {
+                if task.dueDate != nil {
+                    Button { postpone() } label: { Label("推后一天", systemImage: "arrow.turn.down.right") }
+                }
                 let pinned = store.pinnedTask?.id == item.id
                 Button { store.pinTask(pinned ? nil : item.id); store.save() } label: {
                     Label(pinned ? "取消固定" : "固定为当前待办", systemImage: pinned ? "pin.slash" : "pin")
@@ -820,17 +799,6 @@ struct TaskActions: View {
     }
 
     private var calendar: Calendar { JournalDates.calendar }
-
-    /// 离下周一还有几天（今天是周一时为 7）。
-    private var nextMondayOffset: Int {
-        let weekday = calendar.component(.weekday, from: Date())
-        return (9 - weekday) % 7 == 0 ? 7 : (9 - weekday) % 7
-    }
-
-    private func setDay(_ offset: Int) {
-        store.setDeadline(item.id, to: calendar.date(byAdding: .day, value: offset, to: calendar.startOfDay(for: Date())))
-        store.save()
-    }
 
     private func postpone() {
         let base = max(calendar.startOfDay(for: item.task.timelineDate ?? Date()), calendar.startOfDay(for: Date()))

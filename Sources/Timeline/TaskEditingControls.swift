@@ -1,6 +1,51 @@
 import SwiftUI
 import TimelineCore
 
+/// 未设日期和三种时间模式共用一排。单独的日期面板仍由外层提供清除操作。
+struct TaskScheduleFields<Fields: View>: View {
+    @Binding var timing: TaskTimeDraft
+    var hasDue: Binding<Bool>?
+    @ViewBuilder let fields: () -> Fields
+
+    private var enabled: Bool { hasDue?.wrappedValue ?? true }
+    private var mode: Binding<String> {
+        Binding(get: { enabled ? timing.mode.rawValue : "" }, set: { value in
+            #if os(macOS)
+            NSApp.keyWindow?.makeFirstResponder(nil)
+            #endif
+            let selection = TaskTimeMode(rawValue: value)
+            hasDue?.wrappedValue = selection != nil
+            if let selection { timing.mode = selection }
+        })
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Picker("任务时间", selection: mode) {
+                if hasDue != nil { Text("未设日期").tag("") }
+                ForEach(TaskTimeMode.allCases) { Text(LocalizedStringKey($0.title)).tag($0.rawValue) }
+            }.pickerStyle(.segmented).labelsHidden()
+            TaskDayShortcuts(selection: enabled ? (timing.startDate ?? timing.end) : nil) { day in
+                timing.move(to: day)
+                hasDue?.wrappedValue = true
+            }
+            if enabled {
+                fields()
+                if timing.mode == .interval {
+                    if let next = timing.nextDayEnd {
+                        HStack {
+                            Text("结束时间必须晚于开始时间").font(.caption).foregroundStyle(Palette.danger)
+                            Spacer()
+                            Button("次日结束") { timing.end = next }.buttonStyle(.borderless)
+                        }
+                    }
+                    TaskDurationChoices(timing: $timing)
+                }
+            }
+        }
+    }
+}
+
 /// 快捷日期不受当前选中的起止端点影响。
 struct TaskDayShortcuts: View {
     let selection: Date?

@@ -10,12 +10,13 @@ struct TaskDetailsView: View {
     @State private var draft: TaskEditDraft
     @State private var tagsExpanded: Bool
     @State private var saving = false
+    @State private var more = false
     let width: CGFloat
     let close: (() -> Void)?
     let focusTags: Bool
 
     init(store: JournalStore, task: Todo, date: Date? = nil, openTime: Bool = false,
-         openTags: Bool = false, width: CGFloat = 430, close: (() -> Void)? = nil) {
+         openTags: Bool = false, width: CGFloat = 360, close: (() -> Void)? = nil) {
         self.store = store
         self.width = width
         self.close = close
@@ -45,51 +46,43 @@ struct TaskDetailsView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("编辑待办").font(.headline)
-            TextField("标题", text: $draft.title, axis: .vertical).lineLimit(1...4).textFieldStyle(.roundedBorder)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    DisclosureGroup(isExpanded: $tagsExpanded) {
-                        SmartTagField(store: store, tags: $draft.tags, title: draft.title, autofocus: focusTags)
-                            .padding(.top, 6)
-                    } label: {
-                        HStack {
-                            Text("标签")
-                            Spacer()
-                            Text(verbatim: draft.tags.map { "#" + $0 }.joined(separator: " "))
-                                .foregroundStyle(Palette.accent).lineLimit(1)
-                        }
-                    }
-                    Divider()
-                    Toggle("任务时间", isOn: $draft.hasDue)
-                    if draft.hasDue {
-                        TaskTimeSelectionView(timing: $draft.timing).frame(maxWidth: .infinity)
-                        Picker("提醒", selection: $draft.reminder) {
-                            Text("不提醒").tag(-1)
-                            Text(draft.timing.mode == .interval ? "开始时" : (draft.timing.hasTime ? "截止时" : "当天 09:00")).tag(0)
-                            Text("提前 15 分钟").tag(15)
-                            Text("提前 30 分钟").tag(30)
-                            Text("提前 1 小时").tag(60)
-                            Text("提前 1 天").tag(1440)
-                        }
-                    } else {
-                        TaskDayShortcuts(selection: nil) { day in draft.timing.move(to: day); draft.hasDue = true }
-                    }
-                    Divider()
-                    Picker("优先级", selection: $draft.priority) {
-                        ForEach(TaskPriority.allCases) { Text(LocalizedStringKey($0.title)).tag($0) }
-                    }
-                    Picker("重复", selection: $draft.recurrence) {
-                        ForEach(RepeatRule.allCases) { Text(LocalizedStringKey($0.title)).tag($0) }
-                    }
-                    if draft.recurrence != .none { Text("完成后生成下一次").font(.caption).foregroundStyle(Palette.muted) }
-                    HStack {
-                        Text("月历短名称")
-                        TextField("", text: $draft.calendarName, prompt: Text("留空使用原标题")).textFieldStyle(.roundedBorder)
-                    }
-                }.pickerStyle(.menu).font(.system(size: 12)).padding(.trailing, 6)
-            }.frame(height: draft.hasDue ? 492 : (tagsExpanded ? 412 : 256))
+        VStack(alignment: .leading, spacing: 9) {
+            TextField("标题", text: $draft.title, axis: .vertical)
+                .lineLimit(1...3).textFieldStyle(.roundedBorder).font(.headline)
+            DisclosureGroup(isExpanded: $tagsExpanded) {
+                ScrollView {
+                    SmartTagField(store: store, tags: $draft.tags, title: draft.title, autofocus: focusTags)
+                }.frame(height: 142).padding(.top, 4)
+            } label: {
+                HStack {
+                    Text("标签")
+                    Spacer()
+                    Text(verbatim: draft.tags.map { "#" + $0 }.joined(separator: " "))
+                        .foregroundStyle(Palette.accent).lineLimit(1)
+                }
+            }
+            Divider()
+            TaskTimeSelectionView(timing: $draft.timing, hasDue: $draft.hasDue)
+            Divider()
+            Picker("优先级", selection: $draft.priority) {
+                ForEach(TaskPriority.allCases) { Text(LocalizedStringKey($0.title)).tag($0) }
+            }
+            if draft.hasDue {
+                Picker("提醒", selection: $draft.reminder) {
+                    Text("不提醒").tag(-1)
+                    Text(draft.timing.mode == .interval ? "开始时" : (draft.timing.hasTime ? "截止时" : "当天 09:00")).tag(0)
+                    Text("提前 15 分钟").tag(15)
+                    Text("提前 30 分钟").tag(30)
+                    Text("提前 1 小时").tag(60)
+                    Text("提前 1 天").tag(1440)
+                }
+            }
+            Picker("重复", selection: $draft.recurrence) {
+                ForEach(RepeatRule.allCases) { Text(LocalizedStringKey($0.title)).tag($0) }
+            }
+            DisclosureGroup("月历短名称", isExpanded: $more) {
+                TextField("留空使用原标题", text: $draft.calendarName).textFieldStyle(.roundedBorder)
+            }
             HStack {
                 Spacer()
                 Button("取消", action: finish).keyboardShortcut(.cancelAction)
@@ -98,7 +91,8 @@ struct TaskDetailsView: View {
                     .disabled(store.isReadOnly || !draft.isValid)
             }
         }
-        .disabled(saving).padding(16).frame(width: width).foregroundStyle(Palette.ink).background(Palette.background)
+        .font(.system(size: 12)).pickerStyle(.menu).disabled(saving)
+        .padding(14).frame(width: width).foregroundStyle(Palette.ink).background(Palette.background)
     }
 }
 

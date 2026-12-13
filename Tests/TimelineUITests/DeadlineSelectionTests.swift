@@ -127,6 +127,55 @@ final class DeadlineSelectionTests: XCTestCase {
         XCTAssertEqual(size(timed: false).height, size(timed: true).height, accuracy: 1)
     }
 
+    func testDirectClockInputAcceptsCompactTimesAndRejectsInvalidTimes() {
+        var value = date(9)
+        let input = DeadlineTextInput(due: Binding(get: { value }, set: { value = $0 }), component: .clock24)
+        for (text, hour, minute) in [("930", 9, 30), ("1430", 14, 30), ("01:05", 1, 5), ("0：00", 0, 0)] {
+            input.apply(text)
+            XCTAssertEqual(value, date(hour, minute))
+        }
+        for invalid in ["2400", "08:60", "11111", "9:3", ""] {
+            input.apply(invalid)
+            XCTAssertEqual(value, date(0))
+        }
+    }
+
+    func testIntervalRowsExposeBothClocksAndCommitTheLastInputOnBlur() {
+        var task = Todo(title: "Meeting")
+        task.dueDate = date(11)
+        task.dueHasTime = true
+        task.startDate = date(10)
+        var timing = TaskTimeDraft(task: task)
+        let binding = Binding(get: { timing }, set: { timing = $0 })
+        let host = NSHostingView(rootView: TaskTimeSelectionView(timing: binding).frame(width: 332))
+        let window = QuietWindow(contentRect: NSRect(x: 0, y: 0, width: 332, height: 240),
+                                 styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.contentView = nil; window.close() }
+        window.setContentSize(host.fittingSize)
+        host.layoutSubtreeIfNeeded()
+        func fields(_ view: NSView) -> [NSTextField] {
+            if let field = view as? NSTextField, field.isEditable { return [field] }
+            return view.subviews.flatMap(fields)
+        }
+        let inputs = fields(host)
+        XCTAssertEqual(inputs.filter { $0.stringValue == "2026-10-19" }.count, 2)
+        XCTAssertEqual(Set(inputs.map(\.stringValue)), Set(["2026-10-19", "10:00", "11:00"]))
+        XCTAssertLessThanOrEqual(host.fittingSize.height, 240)
+        for input in inputs {
+            let frame = input.convert(input.bounds, to: host)
+            XCTAssertGreaterThanOrEqual(frame.minX, 0)
+            XCTAssertLessThanOrEqual(frame.maxX, 332)
+        }
+        let end = DeadlineTextInput(due: Binding(get: { timing.end }, set: { timing.edit(.end, to: $0) }), component: .clock24)
+        let field = NSTextField()
+        field.stringValue = "1130"
+        end.makeCoordinator().controlTextDidEndEditing(Notification(name: NSControl.textDidEndEditingNotification, object: field))
+        XCTAssertEqual(timing.start, date(10))
+        XCTAssertEqual(timing.end, date(11, 30))
+    }
+
     func testFullTaskSettingsKeepDateAndTimeInputsInsideThePanel() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -146,8 +195,8 @@ final class DeadlineSelectionTests: XCTestCase {
         defer { window.contentView = nil; window.close() }
         window.setContentSize(host.fittingSize)
         host.layoutSubtreeIfNeeded()
-        XCTAssertEqual(host.fittingSize.width, 430, accuracy: 1)
-        XCTAssertLessThan(host.fittingSize.height, 740)
+        XCTAssertLessThanOrEqual(host.fittingSize.width, 360)
+        XCTAssertLessThan(host.fittingSize.height, 450)
         func fields(_ view: NSView) -> [NSTextField] {
             (view as? NSTextField).map { $0.isEditable ? [$0] : [] } ?? view.subviews.flatMap(fields)
         }

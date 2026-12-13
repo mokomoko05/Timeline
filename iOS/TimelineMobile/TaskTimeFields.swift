@@ -3,49 +3,44 @@ import TimelineCore
 
 struct TaskTimeFields: View {
     @Binding var timing: TaskTimeDraft
-    @State private var endpoint: TaskTimeEndpoint = .start
+    var hasDue: Binding<Bool>?
 
-    private var selectedDate: Binding<Date> {
-        Binding(get: { timing.mode == .interval ? timing.date(for: endpoint) : timing.end }, set: {
-            if timing.mode != .interval { timing.moveEnd(to: $0) }
-            else if endpoint == .start { timing.moveStart(to: $0) }
-            else { timing.end = $0 }
-        })
+    private func value(_ endpoint: TaskTimeEndpoint) -> Binding<Date> {
+        Binding(get: { timing.date(for: endpoint) }, set: { timing.edit(endpoint, to: $0) })
+    }
+
+    private func row(_ endpoint: TaskTimeEndpoint) -> some View {
+        let label = timing.mode == .interval ? endpoint.title : (timing.hasTime ? "截止时刻" : "日期")
+        return DatePicker(L(label), selection: value(endpoint),
+                          displayedComponents: timing.hasTime ? [.date, .hourAndMinute] : [.date])
+            .datePickerStyle(.compact)
+            .font(.subheadline)
+            .accessibilityIdentifier("task-time-endpoint-" + endpoint.rawValue)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            TaskDayShortcuts(selection: timing.startDate ?? timing.end) { timing.move(to: $0) }
-            Picker("任务时间", selection: $timing.mode) {
-                ForEach(TaskTimeMode.allCases) { Text(L($0.title)).tag($0) }
-            }.pickerStyle(.segmented)
-            if timing.mode == .interval {
-                HStack(spacing: 8) {
-                    ForEach(TaskTimeEndpoint.allCases) { item in
-                        Button { endpoint = item } label: {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(L(item.title)).font(.caption)
-                                Text(timing.date(for: item), format: .dateTime.month(.twoDigits).day(.twoDigits).hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
-                                    .font(.subheadline.weight(.medium)).monospacedDigit().lineLimit(1)
-                            }.frame(maxWidth: .infinity, alignment: .leading).padding(10)
-                                .background(endpoint == item ? Palette.accent.opacity(0.12) : Palette.background, in: RoundedRectangle(cornerRadius: 10))
-                                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(endpoint == item ? Palette.accent.opacity(0.6) : Palette.line, lineWidth: 1))
-                        }.buttonStyle(.plain).foregroundStyle(endpoint == item ? Palette.accent : Palette.muted)
-                            .accessibilityIdentifier("task-time-endpoint-" + item.rawValue)
-                            .accessibilityAddTraits(endpoint == item ? .isSelected : [])
-                    }
-                }
-            }
-            if timing.mode == .interval { TaskDurationChoices(timing: $timing) }
-            DatePicker("日期", selection: selectedDate, displayedComponents: .date)
-            if timing.hasTime { DatePicker("时间", selection: selectedDate, displayedComponents: .hourAndMinute) }
-            if !timing.isValid {
-                Text("结束时间必须晚于开始时间").font(.caption).foregroundStyle(Palette.danger)
-            }
+        TaskScheduleFields(timing: $timing, hasDue: hasDue) {
+            if timing.mode == .interval { row(.start) }
+            row(.end)
         }
+        .environment(\.timeZone, JournalDates.calendar.timeZone)
         .onReceive(NotificationCenter.default.publisher(for: PerfProbe.action)) { note in
-            if note.object as? String == "taskIntervalSelectStart" { endpoint = .start }
-            if note.object as? String == "taskIntervalSelectEnd" { endpoint = .end }
+            guard timing.mode == .interval else { return }
+            switch note.object as? String {
+            case "taskIntervalStart":
+                let duration = timing.end.timeIntervalSince(timing.start)
+                value(.start).wrappedValue = timing.start.addingTimeInterval(900)
+                print("[perf] DIRECT_START \(timing.end.timeIntervalSince(timing.start) == duration ? "PASS" : "FAIL")")
+            case "taskIntervalEnd":
+                let start = timing.start
+                value(.end).wrappedValue = start.addingTimeInterval(5400)
+                print("[perf] DIRECT_END \(timing.start == start && timing.end.timeIntervalSince(start) == 5400 ? "PASS" : "FAIL")")
+            case "taskNextDay":
+                value(.end).wrappedValue = timing.start.addingTimeInterval(-900)
+                if let end = timing.nextDayEnd { timing.end = end }
+                print("[perf] NEXT_DAY \(timing.isValid ? "PASS" : "FAIL")")
+            default: break
+            }
         }
     }
 }

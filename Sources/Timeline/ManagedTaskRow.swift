@@ -220,14 +220,6 @@ struct ManagedTaskRow: View {
         ForEach(Array(menuItems.enumerated()), id: \.offset) { _, item in
             if item.separator {
                 Divider()
-            } else if !item.children.isEmpty {
-                Menu {
-                    ForEach(Array(item.children.enumerated()), id: \.offset) { _, child in
-                        menuButton(child)
-                    }
-                } label: {
-                    Label(LocalizedStringKey(item.title), systemImage: item.symbol ?? "flag")
-                }
             } else {
                 menuButton(item)
             }
@@ -249,15 +241,8 @@ struct ManagedTaskRow: View {
 
     private var menuItems: [TextMenuItem] {
         guard !store.isReadOnly else { return [] }
-        let priorities = TaskPriority.allCases.map { priority in
-            TextMenuItem(title: priority.title, symbol: task.priority == priority ? "checkmark" : nil,
-                         action: { store.setPriority(priority, for: task.id) })
-        }
         var list: [TextMenuItem] = [
             TextMenuItem(title: "编辑待办", symbol: "slider.horizontal.3", action: { edit(.details) }),
-            TextMenuItem(title: "截止日期与时间…（D）", symbol: "calendar.badge.clock", action: { edit(.deadline) }),
-            TextMenuItem(title: "标签", symbol: "tag", action: { edit(.tags) }),
-            TextMenuItem(title: "优先级", symbol: "flag", children: priorities),
             .divider
         ]
         if let focus, !task.completed {

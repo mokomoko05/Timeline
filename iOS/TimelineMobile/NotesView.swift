@@ -321,13 +321,12 @@ struct BoardPreview: View {
 struct TaskEditSheet: View {
     @ObservedObject var store: JournalStore
     let id: UUID
-    var openTime = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
             if let item = store.locate(id) {
-                MobileTaskEditor(store: store, task: item.task, openTime: openTime).id(id)
+                MobileTaskEditor(store: store, task: item.task).id(id)
             } else {
                 ContentUnavailableView("待办已删除", systemImage: "trash")
                     .toolbar { Button("关闭") { dismiss() } }
@@ -344,12 +343,10 @@ private struct MobileTaskEditor: View {
     @State private var draft: TaskEditDraft
     @State private var tagsExpanded = false
 
-    init(store: JournalStore, task: Todo, openTime: Bool) {
+    init(store: JournalStore, task: Todo) {
         self.store = store
         id = task.id
-        var value = TaskEditDraft(task)
-        if openTime { value.hasDue = true }
-        _draft = State(initialValue: value)
+        _draft = State(initialValue: TaskEditDraft(task))
     }
 
     var body: some View {
@@ -367,39 +364,25 @@ private struct MobileTaskEditor: View {
                 if tagsExpanded { SmartTagField(store: store, tags: $draft.tags, title: draft.title) }
             }
             Section {
-                Toggle(isOn: $draft.hasDue) { Label("任务时间", systemImage: "calendar") }
+                TaskTimeFields(timing: $draft.timing, hasDue: $draft.hasDue)
                 if draft.hasDue {
-                    TaskTimeFields(timing: $draft.timing)
                     ReminderPicker(minutes: $draft.reminder, timed: draft.timing.hasTime, isInterval: draft.timing.mode == .interval)
                     if draft.reminder >= 0, reminders.authorization == .denied {
                         Text("通知未开启：到 设置 › 通知 › Timeline 里允许通知，提醒才会响。").font(.caption)
                     }
-                } else {
-                    TaskDayShortcuts(selection: nil) { day in draft.timing.move(to: day); draft.hasDue = true }
                 }
-            }
-            Section {
                 Picker("优先级", selection: $draft.priority) {
                     ForEach(TaskPriority.allCases) { Text(L($0.title)).tag($0) }
                 }
                 Picker("重复", selection: $draft.recurrence) {
                     ForEach(RepeatRule.allCases) { Text(L($0.title)).tag($0) }
                 }
-                TextField("月历短名称", text: $draft.calendarName)
-            }
-            if let item = store.locate(id) {
-                Section {
-                    Button(item.task.isDropped ? "恢复待办" : "放弃待办") {
-                        store.dropTodo(id, on: item.date)
-                        dismiss()
-                    }.disabled(item.task.isDone)
-                    Button("删除待办", role: .destructive) {
-                        UndoToast.deleteTodo(id, on: item.date, store: store)
-                        dismiss()
-                    }
+                DisclosureGroup("月历短名称") {
+                    TextField("月历短名称", text: $draft.calendarName)
                 }
             }
         }
+        .listSectionSpacing(.compact)
         .scrollDismissesKeyboard(.interactively)
         .navigationTitle("编辑待办")
         .navigationBarTitleDisplayMode(.inline)
@@ -413,8 +396,6 @@ private struct MobileTaskEditor: View {
             switch note.object as? String {
             case "taskTags": tagsExpanded = true
             case "taskInterval": draft.hasDue = true; draft.timing.mode = .interval
-            case "taskIntervalStart": draft.timing.start = draft.timing.end.addingTimeInterval(-7200)
-            case "taskIntervalEnd": draft.timing.end = draft.timing.start.addingTimeInterval(5400)
             case "taskTomorrow": draft.timing.move(to: TaskTimeDraft.shortcuts()[1].day)
             case "taskDuration": draft.timing.setDuration(30)
             case "taskIntervalSave":

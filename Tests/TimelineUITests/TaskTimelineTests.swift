@@ -396,38 +396,46 @@ final class TaskTimelineTests: XCTestCase {
         func handles(_ view: NSView) -> [TaskHandleView] {
             (view as? TaskHandleView).map { [$0] } ?? view.subviews.flatMap(handles)
         }
-        func assertVisible(_ id: UUID, file: StaticString = #filePath, line: UInt = #line) throws {
+        func assertVisible(_ id: UUID, file: StaticString = #filePath, line: UInt = #line) async throws {
+            // 懒加载先建行再滚动。等待布局把目标送入视口，超时仍检查同一行的可见区域。
+            let deadline = ContinuousClock.now + .seconds(1)
+            while ContinuousClock.now < deadline {
+                if let handle = handles(host).first(where: { $0.taskID == id && $0.reorder != nil }),
+                   !handle.visibleRect.isEmpty { break }
+                try await Task.sleep(for: .milliseconds(16))
+                host.layoutSubtreeIfNeeded()
+            }
             let handle = try XCTUnwrap(handles(host).first { $0.taskID == id && $0.reorder != nil }, file: file, line: line)
             XCTAssertFalse(handle.visibleRect.isEmpty, "The target must be inside the scroll viewport", file: file, line: line)
         }
         try await Task.sleep(for: .milliseconds(300))
         host.layoutSubtreeIfNeeded()
         XCTAssertFalse(handles(host).contains { $0.taskID == old.id })
-        try assertVisible(current.id)
+        try await assertVisible(current.id)
         NotificationCenter.default.post(name: .timelineNavigate, object: oldDay)
         try await Task.sleep(for: .milliseconds(200))
         host.layoutSubtreeIfNeeded()
-        try assertVisible(old.id)
+        try await assertVisible(old.id)
         NotificationCenter.default.post(name: .timelineNavigate, object: oldDay)
         try await Task.sleep(for: .milliseconds(100))
         host.layoutSubtreeIfNeeded()
-        try assertVisible(old.id)
+        try await assertVisible(old.id)
         // 连续点日历时旧定位不能把最后选中的日期拉走。
         NotificationCenter.default.post(name: .timelineNavigate, object: oldDay)
         NotificationCenter.default.post(name: .timelineNavigate, object: JournalDates.calendar.date(byAdding: .day, value: 8, to: today)!)
         NotificationCenter.default.post(name: .timelineNavigate, object: oldDay)
         try await Task.sleep(for: .milliseconds(100))
         host.layoutSubtreeIfNeeded()
-        try assertVisible(old.id)
+        try await assertVisible(old.id)
         NotificationCenter.default.post(name: .timelineShowMain, object: nil)
         try await Task.sleep(for: .milliseconds(200))
         host.layoutSubtreeIfNeeded()
         XCTAssertFalse(handles(host).contains { $0.taskID == old.id && $0.reorder != nil })
-        try assertVisible(current.id)
+        try await assertVisible(current.id)
         NotificationCenter.default.post(name: .timelineReveal, object: old.id)
         try await Task.sleep(for: .milliseconds(200))
         host.layoutSubtreeIfNeeded()
-        try assertVisible(old.id)
+        try await assertVisible(old.id)
     }
 
     func testMergedFinishedDatesExpandWithoutMovingTheirToggleAndCollapseToOneRow() throws {

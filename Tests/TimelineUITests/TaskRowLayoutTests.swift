@@ -40,12 +40,8 @@ final class TaskRowLayoutTests: XCTestCase {
         XCTAssertTrue(actions.contains { $0.title == "开始专注" })
         XCTAssertTrue(actions.contains { $0.title == "打开工作板" })
         XCTAssertTrue(actions.last?.destructive == true)
-        let priority = try XCTUnwrap(actions.firstIndex { $0.title == "优先级" })
-        let submenu = try XCTUnwrap(NSMenu.make(actions).item(at: priority)?.submenu)
-        XCTAssertEqual(submenu.numberOfItems, TaskPriority.allCases.count)
-        let high = try XCTUnwrap(TaskPriority.allCases.firstIndex(of: .high))
-        actions[priority].children[high].action()
-        XCTAssertEqual(store.locate(item.id)?.task.priority, .high)
+        let editTitles = Set(["编辑待办", "标签", "截止日期与时间…（D）", "优先级"])
+        XCTAssertEqual(actions.filter { editTitles.contains($0.title) }.map(\.title), ["编辑待办"])
         XCTAssertFalse(RadialMenuController.shared.isOpen)
     }
 

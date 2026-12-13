@@ -41,6 +41,24 @@ final class TaskEditingTests: XCTestCase {
         XCTAssertEqual(store.locate(item.id)?.task.title, "New title")
     }
 
+    func testDirectStartPreservesDurationAndOvernightEndNeedsConfirmation() throws {
+        let cal = JournalDates.calendar
+        let day = cal.startOfDay(for: Date())
+        var draft = TaskTimeDraft(task: Todo(title: "Night"))
+        draft.mode = .interval
+        let late = try XCTUnwrap(cal.date(bySettingHour: 23, minute: 30, second: 0, of: day))
+        draft.edit(.start, to: late)
+        XCTAssertEqual(draft.end.timeIntervalSince(late), 3600)
+        draft.edit(.end, to: day)
+        XCTAssertEqual(draft.start, late)
+        XCTAssertFalse(draft.isValid)
+        let next = try XCTUnwrap(draft.nextDayEnd)
+        XCTAssertEqual(next, cal.date(byAdding: .day, value: 1, to: day))
+        draft.edit(.end, to: next)
+        XCTAssertTrue(draft.isValid)
+        XCTAssertNil(draft.nextDayEnd)
+    }
+
     func testShortcutsAndMovingCrossMidnight() throws {
         let cal = JournalDates.calendar
         let today = cal.startOfDay(for: Date())

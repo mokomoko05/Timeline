@@ -75,6 +75,21 @@ extension TaskTimeDraft {
         }
     }
 
+    /// 开始行移动整段，结束行只改结束时间。两端的日期和时钟都走同一条路径。
+    public mutating func edit(_ endpoint: TaskTimeEndpoint, to value: Date) {
+        if mode != .interval { moveEnd(to: value) }
+        else if endpoint == .start { moveStart(to: value) }
+        else { end = value }
+    }
+
+    public var nextDayEnd: Date? {
+        guard mode == .interval, !isValid else { return nil }
+        let cal = JournalDates.calendar
+        guard let day = cal.date(byAdding: .day, value: 1, to: start) else { return nil }
+        return cal.date(bySettingHour: cal.component(.hour, from: end), minute: cal.component(.minute, from: end),
+                        second: 0, of: day)
+    }
+
     public mutating func moveStart(to date: Date) {
         let duration = isValid ? end.timeIntervalSince(start) : 3600
         start = date
