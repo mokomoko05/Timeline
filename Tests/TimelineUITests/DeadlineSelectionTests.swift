@@ -127,6 +127,35 @@ final class DeadlineSelectionTests: XCTestCase {
         XCTAssertEqual(size(timed: false).height, size(timed: true).height, accuracy: 1)
     }
 
+    func testDisclosureRowRespondsAcrossItsWidth() async throws {
+        for identifier in ["task-tags-toggle", "task-alias-toggle"] {
+            var expanded = false
+            let row = TaskDisclosureRow(title: "标签", symbol: "tag", value: "", identifier: identifier,
+                                        expanded: Binding(get: { expanded }, set: { expanded = $0 }))
+            let host = NSHostingView(rootView: row.frame(width: 332))
+            let window = QuietWindow(contentRect: NSRect(x: 0, y: 0, width: 332, height: 32),
+                                     styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            window.orderFront(nil)
+            defer { window.contentView = nil; window.close() }
+            window.setContentSize(host.fittingSize)
+            host.layoutSubtreeIfNeeded()
+            XCTAssertGreaterThanOrEqual(host.bounds.height, 32)
+            for point in [CGPoint(x: 10, y: 8), CGPoint(x: 166, y: 16), CGPoint(x: 321, y: 24)] {
+                let before = expanded
+                for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                    let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: host.convert(point, to: nil),
+                        modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                        context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+                    window.sendEvent(event)
+                }
+                try await Task.sleep(for: .milliseconds(50))
+                XCTAssertNotEqual(before, expanded, "\(identifier) did not toggle at \(point)")
+            }
+        }
+    }
+
     func testDirectClockInputAcceptsCompactTimesAndRejectsInvalidTimes() {
         var value = date(9)
         let input = DeadlineTextInput(due: Binding(get: { value }, set: { value = $0 }), component: .clock24)

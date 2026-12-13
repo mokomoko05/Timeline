@@ -242,6 +242,7 @@ enum PerfProbe {
             ("输入标签首字母", { send("tagLetter") }),
             ("搜索待办标签", { send("tagSearch") }),
             ("选择待办标签", { send("tagPick") }),
+            ("收起待办标签", { send("taskTagsClose") }),
             ("保存任务时间段", { send("taskIntervalSave") }),
             ("关掉任务设置", { send("closeSheet") }),
             ("返回待办", { send("popTask") }),

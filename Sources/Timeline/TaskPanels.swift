@@ -10,17 +10,14 @@ struct TaskDetailsView: View {
     @State private var draft: TaskEditDraft
     @State private var tagsExpanded: Bool
     @State private var saving = false
-    @State private var more = false
     let width: CGFloat
     let close: (() -> Void)?
-    let focusTags: Bool
 
     init(store: JournalStore, task: Todo, date: Date? = nil, openTime: Bool = false,
          openTags: Bool = false, width: CGFloat = 360, close: (() -> Void)? = nil) {
         self.store = store
         self.width = width
         self.close = close
-        self.focusTags = openTags
         var value = TaskEditDraft(task)
         if openTime { value.hasDue = true }
         _draft = State(initialValue: value)
@@ -45,54 +42,40 @@ struct TaskDetailsView: View {
         finish()
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
+    private var content: some View {
+        VStack(alignment: .leading, spacing: 7) {
             TextField("标题", text: $draft.title, axis: .vertical)
-                .lineLimit(1...3).textFieldStyle(.roundedBorder).font(.headline)
-            DisclosureGroup(isExpanded: $tagsExpanded) {
-                ScrollView {
-                    SmartTagField(store: store, tags: $draft.tags, title: draft.title, autofocus: focusTags)
-                }.frame(height: 142).padding(.top, 4)
-            } label: {
-                HStack {
-                    Text("标签")
-                    Spacer()
-                    Text(verbatim: draft.tags.map { "#" + $0 }.joined(separator: " "))
-                        .foregroundStyle(Palette.accent).lineLimit(1)
-                }
-            }
+                .lineLimit(1...3).textFieldStyle(.roundedBorder).font(.headline).controlSize(.large)
+            TaskTagEditor(store: store, tags: $draft.tags, title: draft.title, expanded: $tagsExpanded)
             Divider()
             TaskTimeSelectionView(timing: $draft.timing, hasDue: $draft.hasDue)
-            Divider()
-            Picker("优先级", selection: $draft.priority) {
-                ForEach(TaskPriority.allCases) { Text(LocalizedStringKey($0.title)).tag($0) }
-            }
-            if draft.hasDue {
-                Picker("提醒", selection: $draft.reminder) {
-                    Text("不提醒").tag(-1)
-                    Text(draft.timing.mode == .interval ? "开始时" : (draft.timing.hasTime ? "截止时" : "当天 09:00")).tag(0)
-                    Text("提前 15 分钟").tag(15)
-                    Text("提前 30 分钟").tag(30)
-                    Text("提前 1 小时").tag(60)
-                    Text("提前 1 天").tag(1440)
-                }
-            }
-            Picker("重复", selection: $draft.recurrence) {
-                ForEach(RepeatRule.allCases) { Text(LocalizedStringKey($0.title)).tag($0) }
-            }
-            DisclosureGroup("月历短名称", isExpanded: $more) {
-                TextField("留空使用原标题", text: $draft.calendarName).textFieldStyle(.roundedBorder)
-            }
-            HStack {
-                Spacer()
-                Button("取消", action: finish).keyboardShortcut(.cancelAction)
-                Button("保存", action: save)
-                    .keyboardShortcut(tagsExpanded ? KeyboardShortcut(.return, modifiers: .command) : .defaultAction)
-                    .disabled(store.isReadOnly || !draft.isValid)
-            }
+            TaskSettingsRows(draft: $draft)
+                .background(Palette.card, in: RoundedRectangle(cornerRadius: 9))
         }
-        .font(.system(size: 12)).pickerStyle(.menu).disabled(saving)
-        .padding(14).frame(width: width).foregroundStyle(Palette.ink).background(Palette.background)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            content
+            HStack(spacing: 8) {
+                Spacer()
+                Button(action: finish) {
+                    Text("取消").frame(minWidth: 76, minHeight: 32)
+                        .background(Palette.muted.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
+                        .contentShape(Rectangle())
+                }.keyboardShortcut(.cancelAction).raisedOnHover(radius: 8)
+                Button(action: save) {
+                    Text("保存").fontWeight(.semibold).foregroundStyle(Palette.onAccent)
+                        .frame(minWidth: 88, minHeight: 32)
+                        .background(Palette.accent, in: RoundedRectangle(cornerRadius: 8))
+                        .contentShape(Rectangle())
+                }
+                .keyboardShortcut(tagsExpanded ? KeyboardShortcut(.return, modifiers: .command) : .defaultAction)
+                .disabled(store.isReadOnly || !draft.isValid).raisedOnHover(radius: 8, enabled: draft.isValid)
+            }.buttonStyle(.plain)
+        }
+        .font(.system(size: 12)).disabled(saving)
+        .padding(12).frame(width: width).foregroundStyle(Palette.ink).background(Palette.background)
     }
 }
 

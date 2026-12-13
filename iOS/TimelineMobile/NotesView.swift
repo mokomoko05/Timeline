@@ -353,32 +353,16 @@ private struct MobileTaskEditor: View {
         Form {
             Section {
                 TextField("标题", text: $draft.title, axis: .vertical).font(.headline)
-                Button { tagsExpanded.toggle() } label: {
-                    HStack {
-                        Label("标签", systemImage: "number")
-                        Spacer()
-                        Text(verbatim: draft.tags.map { "#" + $0 }.joined(separator: " ")).lineLimit(1).foregroundStyle(Palette.accent)
-                        Image(systemName: tagsExpanded ? "chevron.up" : "chevron.down").font(.caption).foregroundStyle(Palette.muted)
-                    }.contentShape(Rectangle())
-                }.buttonStyle(.plain)
-                if tagsExpanded { SmartTagField(store: store, tags: $draft.tags, title: draft.title) }
+                TaskTagEditor(store: store, tags: $draft.tags, title: draft.title, expanded: $tagsExpanded)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6))
             }
             Section {
                 TaskTimeFields(timing: $draft.timing, hasDue: $draft.hasDue)
-                if draft.hasDue {
-                    ReminderPicker(minutes: $draft.reminder, timed: draft.timing.hasTime, isInterval: draft.timing.mode == .interval)
-                    if draft.reminder >= 0, reminders.authorization == .denied {
-                        Text("通知未开启：到 设置 › 通知 › Timeline 里允许通知，提醒才会响。").font(.caption)
-                    }
-                }
-                Picker("优先级", selection: $draft.priority) {
-                    ForEach(TaskPriority.allCases) { Text(L($0.title)).tag($0) }
-                }
-                Picker("重复", selection: $draft.recurrence) {
-                    ForEach(RepeatRule.allCases) { Text(L($0.title)).tag($0) }
-                }
-                DisclosureGroup("月历短名称") {
-                    TextField("月历短名称", text: $draft.calendarName)
+                    .listRowInsets(EdgeInsets(top: 10, leading: 10, bottom: 10, trailing: 10))
+                TaskSettingsRows(draft: $draft)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 6, bottom: 6, trailing: 6))
+                if draft.hasDue && draft.reminder >= 0, reminders.authorization == .denied {
+                    Text("通知未开启：到 设置 › 通知 › Timeline 里允许通知，提醒才会响。").font(.caption)
                 }
             }
         }
@@ -395,6 +379,7 @@ private struct MobileTaskEditor: View {
         .onReceive(NotificationCenter.default.publisher(for: PerfProbe.action)) { note in
             switch note.object as? String {
             case "taskTags": tagsExpanded = true
+            case "taskTagsClose": tagsExpanded = false
             case "taskInterval": draft.hasDue = true; draft.timing.mode = .interval
             case "taskTomorrow": draft.timing.move(to: TaskTimeDraft.shortcuts()[1].day)
             case "taskDuration": draft.timing.setDuration(30)

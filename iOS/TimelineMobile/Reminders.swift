@@ -177,21 +177,3 @@ enum BackgroundRefresh {
         await reminders.refreshNow()
     }
 }
-
-/// 截止日期页里的提醒选项（和 Mac 版一样）。
-struct ReminderPicker: View {
-    @Binding var minutes: Int
-    let timed: Bool
-    var isInterval = false
-
-    var body: some View {
-        Picker("提醒", selection: $minutes) {
-            Text("不提醒").tag(-1)
-            Text(isInterval ? "开始时" : (timed ? "截止时" : "当天 09:00")).tag(0)
-            Text("提前 15 分钟").tag(15)
-            Text("提前 30 分钟").tag(30)
-            Text("提前 1 小时").tag(60)
-            Text("提前 1 天").tag(1440)
-        }
-    }
-}

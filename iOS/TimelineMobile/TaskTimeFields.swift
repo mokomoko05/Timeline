@@ -14,6 +14,7 @@ struct TaskTimeFields: View {
         return DatePicker(L(label), selection: value(endpoint),
                           displayedComponents: timing.hasTime ? [.date, .hourAndMinute] : [.date])
             .datePickerStyle(.compact)
+            .frame(minHeight: TaskEditorMetrics.control)
             .font(.subheadline)
             .accessibilityIdentifier("task-time-endpoint-" + endpoint.rawValue)
     }
