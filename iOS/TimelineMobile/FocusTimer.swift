@@ -75,10 +75,10 @@ final class FocusTimer: ObservableObject {
 
     // MARK: 操作
 
-    func start(task: ScheduledTask, minutes: Int, goal: String, now: Date = Date()) {
+    func start(task: ScheduledTask, minutes: Int, goal: String, now: Date = Date(), rememberDuration: Bool = true) {
         guard !store.isReadOnly else { return }
         if session != nil { stop(reason: "切换到了另一个任务", now: now) }
-        defaults.set(minutes, forKey: Self.minutesKey)
+        if rememberDuration { defaults.set(minutes, forKey: Self.minutesKey) }
         let goal = goal.trimmingCharacters(in: .whitespacesAndNewlines)
         var new = Session(taskID: task.id, title: String(TaskText.rendered(task.task.title).characters), number: task.task.number,
                           started: now, plannedSeconds: TimeInterval(max(1, minutes) * 60), goal: goal)

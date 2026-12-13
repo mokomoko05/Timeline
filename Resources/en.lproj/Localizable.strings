@@ -1227,3 +1227,29 @@
 "收起历史" = "Collapse history";
 "展开这段历史时间轴" = "Expand this part of the timeline's history";
 "%lld 项" = "%lld tasks";
+
+"周末" = "Weekend";
+
+"搜索或创建标签…" = "Search or create tags…";
+
+"建议标签" = "Suggested tags";
+
+"匹配标签" = "Matching tags";
+
+"全部标签" = "All tags";
+
+"挑一件" = "Pick a task";
+
+"这一轮看完了" = "You’ve seen all the tasks in this round.";
+
+"先做 5 分钟" = "Start 5 min";
+
+"换一批" = "Show others";
+
+"再看一轮" = "Start over";
+
+"编辑待办" = "Edit task";
+
+"标题" = "Title";
+
+"添加" = "Add";

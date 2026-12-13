@@ -69,6 +69,7 @@ struct TaskTitleView: View {
     var itemID: UUID = UUID()
     @Binding var requestedEdit: UUID?
     var prepare: () -> Void = {}
+    var editDetails: (() -> Void)?
     /// 右键菜单（在标题文字上右键也用它）。
     var menuItems: [TextMenuItem] = []
     @State private var editing = false
@@ -134,6 +135,7 @@ struct TaskTitleView: View {
 
     private func startEditing() {
         guard enabled, !editing else { return }
+        if let editDetails { editDetails(); return }
         prepare()
         editText = title
         originalText = title

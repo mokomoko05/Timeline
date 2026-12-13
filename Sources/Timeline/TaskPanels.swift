@@ -5,96 +5,100 @@ import UniformTypeIdentifiers
 
 struct TaskDetailsView: View {
     @ObservedObject var store: JournalStore
-    let task: Todo
-    /// 任务当前存放的日期（内部存储位置），保存时原样带回，不影响显示和截止日期。
-    private let home: Date
     @EnvironmentObject private var reminders: ReminderScheduler
     @Environment(\.dismiss) private var dismiss
-    @State private var hasDue: Bool
-    @State private var timing: TaskTimeDraft
-    @State private var reminder: Int
-    @State private var recurrence: RepeatRule
+    @State private var draft: TaskEditDraft
+    @State private var tagsExpanded: Bool
     @State private var saving = false
-    @State private var calendarName: String
-    @State private var priority: TaskPriority
+    let width: CGFloat
+    let close: (() -> Void)?
+    let focusTags: Bool
 
-    init(store: JournalStore, task: Todo, date: Date) {
+    init(store: JournalStore, task: Todo, date: Date? = nil, openTime: Bool = false,
+         openTags: Bool = false, width: CGFloat = 430, close: (() -> Void)? = nil) {
         self.store = store
-        self.task = task
-        self.home = date
-        _hasDue = State(initialValue: task.dueDate != nil)
-        _timing = State(initialValue: TaskTimeDraft(task: task))
-        _reminder = State(initialValue: task.reminderMinutes ?? -1)
-        _recurrence = State(initialValue: task.repeatRule)
-        _calendarName = State(initialValue: task.calendarName)
-        _priority = State(initialValue: task.priority)
+        self.width = width
+        self.close = close
+        self.focusTags = openTags
+        var value = TaskEditDraft(task)
+        if openTime { value.hasDue = true }
+        _draft = State(initialValue: value)
+        _tagsExpanded = State(initialValue: openTags)
+    }
+
+    private func finish() {
+        if let close { close() } else { dismiss() }
+    }
+
+    private func save() {
+        NSApp.keyWindow?.makeFirstResponder(nil)
+        guard draft.isValid, !saving else { return }
+        saving = true
+        guard draft.commit(to: store) else { saving = false; return }
+        if draft.hasDue && draft.reminder >= 0 {
+            Task { @MainActor [reminders] in
+                _ = await reminders.requestPermission()
+                reminders.refresh()
+            }
+        }
+        finish()
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text(String(TaskText.rendered(task.title).characters)).font(.headline).lineLimit(3)
+        VStack(alignment: .leading, spacing: 12) {
+            Text("编辑待办").font(.headline)
+            TextField("标题", text: $draft.title, axis: .vertical).lineLimit(1...4).textFieldStyle(.roundedBorder)
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack {
-                        Text("优先级")
-                        Spacer()
-                        Picker("优先级", selection: $priority) {
-                            ForEach(TaskPriority.allCases) { Text(LocalizedStringKey($0.title)).tag($0) }
-                        }.pickerStyle(.menu).labelsHidden().frame(width: 190)
-                    }
-                    HStack {
-                        Text("月历短名称")
-                        TextField("", text: $calendarName, prompt: Text("留空使用原标题")).textFieldStyle(.roundedBorder)
-                    }
-                    Divider()
-                    Toggle("设置任务时间", isOn: $hasDue)
-                    if hasDue {
-                        TaskTimeSelectionView(timing: $timing).frame(maxWidth: .infinity)
+                VStack(alignment: .leading, spacing: 12) {
+                    DisclosureGroup(isExpanded: $tagsExpanded) {
+                        SmartTagField(store: store, tags: $draft.tags, title: draft.title, autofocus: focusTags)
+                            .padding(.top, 6)
+                    } label: {
                         HStack {
-                            Text("提醒")
+                            Text("标签")
                             Spacer()
-                            Picker("提醒", selection: $reminder) {
-                                Text("不提醒").tag(-1)
-                                Text(timing.mode == .interval ? "开始时" : (timing.hasTime ? "截止时" : "当天 09:00")).tag(0)
-                                Text("提前 15 分钟").tag(15)
-                                Text("提前 30 分钟").tag(30)
-                                Text("提前 1 小时").tag(60)
-                                Text("提前 1 天").tag(1440)
-                            }.pickerStyle(.menu).labelsHidden().frame(width: 190)
+                            Text(verbatim: draft.tags.map { "#" + $0 }.joined(separator: " "))
+                                .foregroundStyle(Palette.accent).lineLimit(1)
                         }
                     }
-                    HStack {
-                        Text("重复")
-                        Spacer()
-                        Picker("重复", selection: $recurrence) {
-                            ForEach(RepeatRule.allCases) { Text(LocalizedStringKey($0.title)).tag($0) }
-                        }.pickerStyle(.menu).labelsHidden().frame(width: 190)
+                    Divider()
+                    Toggle("任务时间", isOn: $draft.hasDue)
+                    if draft.hasDue {
+                        TaskTimeSelectionView(timing: $draft.timing).frame(maxWidth: .infinity)
+                        Picker("提醒", selection: $draft.reminder) {
+                            Text("不提醒").tag(-1)
+                            Text(draft.timing.mode == .interval ? "开始时" : (draft.timing.hasTime ? "截止时" : "当天 09:00")).tag(0)
+                            Text("提前 15 分钟").tag(15)
+                            Text("提前 30 分钟").tag(30)
+                            Text("提前 1 小时").tag(60)
+                            Text("提前 1 天").tag(1440)
+                        }
+                    } else {
+                        TaskDayShortcuts(selection: nil) { day in draft.timing.move(to: day); draft.hasDue = true }
                     }
-                    if recurrence != .none { Text("完成后生成下一次").font(.caption).foregroundStyle(Palette.muted) }
-                }
-                .font(.system(size: 12)).padding(.trailing, 6).disabled(store.isReadOnly)
-            }.frame(height: hasDue ? 540 : 150)
-            if !reminders.status.isEmpty { Text(reminders.status).font(.caption).foregroundStyle(Palette.deadline) }
+                    Divider()
+                    Picker("优先级", selection: $draft.priority) {
+                        ForEach(TaskPriority.allCases) { Text(LocalizedStringKey($0.title)).tag($0) }
+                    }
+                    Picker("重复", selection: $draft.recurrence) {
+                        ForEach(RepeatRule.allCases) { Text(LocalizedStringKey($0.title)).tag($0) }
+                    }
+                    if draft.recurrence != .none { Text("完成后生成下一次").font(.caption).foregroundStyle(Palette.muted) }
+                    HStack {
+                        Text("月历短名称")
+                        TextField("", text: $draft.calendarName, prompt: Text("留空使用原标题")).textFieldStyle(.roundedBorder)
+                    }
+                }.pickerStyle(.menu).font(.system(size: 12)).padding(.trailing, 6)
+            }.frame(height: draft.hasDue ? 492 : (tagsExpanded ? 412 : 256))
             HStack {
                 Spacer()
-                Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("保存") {
-                    NSApp.keyWindow?.makeFirstResponder(nil)
-                    saving = true
-                    Task { @MainActor in
-                        if hasDue && reminder >= 0 { _ = await reminders.requestPermission() }
-                        store.updateTodo(task.id, scheduledDate: home, dueDate: hasDue ? timing.end : nil,
-                                         dueHasTime: timing.hasTime, reminderMinutes: reminder < 0 ? nil : reminder, repeatRule: recurrence,
-                                         calendarName: calendarName, priority: priority, startDate: .some(hasDue ? timing.startDate : nil))
-                        reminders.refresh()
-                        dismiss()
-                    }
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled(saving || store.isReadOnly || (hasDue && !timing.isValid))
+                Button("取消", action: finish).keyboardShortcut(.cancelAction)
+                Button("保存", action: save)
+                    .keyboardShortcut(tagsExpanded ? KeyboardShortcut(.return, modifiers: .command) : .defaultAction)
+                    .disabled(store.isReadOnly || !draft.isValid)
             }
         }
-        .padding(20).frame(width: 430).foregroundStyle(Palette.ink).background(Palette.background)
+        .disabled(saving).padding(16).frame(width: width).foregroundStyle(Palette.ink).background(Palette.background)
     }
 }
 

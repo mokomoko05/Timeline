@@ -321,73 +321,113 @@ struct BoardPreview: View {
 struct TaskEditSheet: View {
     @ObservedObject var store: JournalStore
     let id: UUID
+    var openTime = false
     @Environment(\.dismiss) private var dismiss
-    @State private var title = ""
-    @State private var tags = ""
-    @State private var hasTime = false
-    @State private var timing = TaskTimeDraft(task: Todo(title: ""))
 
     var body: some View {
         NavigationStack {
             if let item = store.locate(id) {
-                Form {
-                    Section {
-                        TextField("标题", text: $title, axis: .vertical)
-                        TextField("标签（空格分隔）", text: $tags).textInputAutocapitalization(.never)
-                    }
-                    Section("安排") {
-                        Toggle("设置任务时间", isOn: $hasTime)
-                        if hasTime { TaskTimeFields(timing: $timing) }
-                        Picker("重复", selection: Binding(get: { item.task.repeatRule }, set: { rule in
-                            store.updateTodo(id, scheduledDate: item.date, dueDate: item.task.dueDate, dueHasTime: item.task.dueHasTime,
-                                             reminderMinutes: item.task.reminderMinutes, repeatRule: rule)
-                        })) { ForEach(RepeatRule.allCases) { Text(L($0.title)).tag($0) } }
-                        Picker("优先级", selection: Binding(get: { item.task.priority }, set: { store.setPriority($0, for: id) })) {
-                            ForEach(TaskPriority.allCases) { Text(L($0.title)).tag($0) }
-                        }
-                    }
-                    Section {
-                        Button(item.task.isDropped ? "恢复待办" : "放弃待办") { store.dropTodo(id, on: item.date) }.disabled(item.task.isDone)
-                        Button("删除待办", role: .destructive) { UndoToast.deleteTodo(id, on: item.date, store: store); dismiss() }
-                    }
-                }
-                .navigationTitle("编辑待办")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) { Button("完成") { commit(item); dismiss() }.disabled(hasTime && !timing.isValid) }
-                }
-                .onReceive(NotificationCenter.default.publisher(for: PerfProbe.action)) { note in
-                    switch note.object as? String {
-                    case "taskInterval": hasTime = true; timing.mode = .interval
-                    case "taskIntervalStart": timing.start = timing.end.addingTimeInterval(-7200)
-                    case "taskIntervalEnd": timing.end = timing.start.addingTimeInterval(5400)
-                    case "taskIntervalSave":
-                        commit(item)
-                        print("[perf] TASK_INTERVAL \(store.locate(id)?.task.timeRange != nil ? "PASS" : "FAIL")")
-                        dismiss()
-                    default: break
-                    }
-                }
-                .onAppear {
-                    title = item.task.title
-                    tags = item.task.tags.map { "#" + $0 }.joined(separator: " ")
-                    hasTime = item.task.dueDate != nil
-                    timing = TaskTimeDraft(task: item.task)
-                }
+                MobileTaskEditor(store: store, task: item.task, openTime: openTime).id(id)
             } else {
                 ContentUnavailableView("待办已删除", systemImage: "trash")
+                    .toolbar { Button("关闭") { dismiss() } }
+            }
+        }
+    }
+}
+
+private struct MobileTaskEditor: View {
+    let store: JournalStore
+    let id: UUID
+    @EnvironmentObject private var reminders: ReminderScheduler
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft: TaskEditDraft
+    @State private var tagsExpanded = false
+
+    init(store: JournalStore, task: Todo, openTime: Bool) {
+        self.store = store
+        id = task.id
+        var value = TaskEditDraft(task)
+        if openTime { value.hasDue = true }
+        _draft = State(initialValue: value)
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                TextField("标题", text: $draft.title, axis: .vertical).font(.headline)
+                Button { tagsExpanded.toggle() } label: {
+                    HStack {
+                        Label("标签", systemImage: "number")
+                        Spacer()
+                        Text(verbatim: draft.tags.map { "#" + $0 }.joined(separator: " ")).lineLimit(1).foregroundStyle(Palette.accent)
+                        Image(systemName: tagsExpanded ? "chevron.up" : "chevron.down").font(.caption).foregroundStyle(Palette.muted)
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                if tagsExpanded { SmartTagField(store: store, tags: $draft.tags, title: draft.title) }
+            }
+            Section {
+                Toggle(isOn: $draft.hasDue) { Label("任务时间", systemImage: "calendar") }
+                if draft.hasDue {
+                    TaskTimeFields(timing: $draft.timing)
+                    ReminderPicker(minutes: $draft.reminder, timed: draft.timing.hasTime, isInterval: draft.timing.mode == .interval)
+                    if draft.reminder >= 0, reminders.authorization == .denied {
+                        Text("通知未开启：到 设置 › 通知 › Timeline 里允许通知，提醒才会响。").font(.caption)
+                    }
+                } else {
+                    TaskDayShortcuts(selection: nil) { day in draft.timing.move(to: day); draft.hasDue = true }
+                }
+            }
+            Section {
+                Picker("优先级", selection: $draft.priority) {
+                    ForEach(TaskPriority.allCases) { Text(L($0.title)).tag($0) }
+                }
+                Picker("重复", selection: $draft.recurrence) {
+                    ForEach(RepeatRule.allCases) { Text(L($0.title)).tag($0) }
+                }
+                TextField("月历短名称", text: $draft.calendarName)
+            }
+            if let item = store.locate(id) {
+                Section {
+                    Button(item.task.isDropped ? "恢复待办" : "放弃待办") {
+                        store.dropTodo(id, on: item.date)
+                        dismiss()
+                    }.disabled(item.task.isDone)
+                    Button("删除待办", role: .destructive) {
+                        UndoToast.deleteTodo(id, on: item.date, store: store)
+                        dismiss()
+                    }
+                }
+            }
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .navigationTitle("编辑待办")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("保存", action: save).disabled(!draft.isValid || store.isReadOnly)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: PerfProbe.action)) { note in
+            switch note.object as? String {
+            case "taskTags": tagsExpanded = true
+            case "taskInterval": draft.hasDue = true; draft.timing.mode = .interval
+            case "taskIntervalStart": draft.timing.start = draft.timing.end.addingTimeInterval(-7200)
+            case "taskIntervalEnd": draft.timing.end = draft.timing.start.addingTimeInterval(5400)
+            case "taskTomorrow": draft.timing.move(to: TaskTimeDraft.shortcuts()[1].day)
+            case "taskDuration": draft.timing.setDuration(30)
+            case "taskIntervalSave":
+                save()
+                print("[perf] TASK_INTERVAL \(store.locate(id)?.task.timeRange != nil ? "PASS" : "FAIL")")
+            default: break
             }
         }
     }
 
-    private func commit(_ item: ScheduledTask) {
-        if title != item.task.title, title.nilIfEmpty != nil { store.renameTodo(id, title: title, on: item.date) }
-        guard let current = store.locate(id) else { return }
-        let parsed = TagText.parseList(tags)
-        store.updateTodo(id, scheduledDate: current.date, dueDate: hasTime ? timing.end : nil, dueHasTime: timing.hasTime,
-                         reminderMinutes: current.task.reminderMinutes, repeatRule: current.task.repeatRule, tags: parsed,
-                         startDate: .some(hasTime ? timing.startDate : nil))
-        store.save()
+    private func save() {
+        guard draft.commit(to: store) else { return }
+        dismiss()
     }
 }
 

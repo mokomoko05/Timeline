@@ -134,35 +134,10 @@ struct TaskDeadlineEditor: View {
     @ObservedObject var store: JournalStore
     let task: Todo
     let close: () -> Void
-    @State private var timing: TaskTimeDraft
-    init(store: JournalStore, task: Todo, close: @escaping () -> Void) {
-        self.store = store; self.task = task; self.close = close
-        _timing = State(initialValue: TaskTimeDraft(task: task))
-    }
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("任务时间").font(.system(size: 14, weight: .semibold))
-            Text(String(TaskText.rendered(task.title).characters)).font(.system(size: 11)).foregroundStyle(Palette.muted).lineLimit(2)
-            TaskTimeSelectionView(timing: $timing)
-            Divider()
-            HStack {
-                Button("清除") { store.setDeadline(task.id, to: nil); close() }
-                    .disabled(task.dueDate == nil)
-                Spacer()
-                Button("取消", action: close).keyboardShortcut(.cancelAction)
-                Button("保存") {
-                    NSApp.keyWindow?.makeFirstResponder(nil)
-                    if let current = store.locate(task.id) {
-                        store.updateTodo(task.id, scheduledDate: current.date, dueDate: timing.end, dueHasTime: timing.hasTime,
-                                         reminderMinutes: current.task.reminderMinutes, repeatRule: current.task.repeatRule, startDate: .some(timing.startDate))
-                    }
-                    close()
-                }.keyboardShortcut(.defaultAction).disabled(!timing.isValid)
-            }
-        }.padding(16).foregroundStyle(Palette.ink).background(Palette.background)
+        TaskDetailsView(store: store, task: task, openTime: true, width: 360, close: close)
     }
 }
-
 
 @MainActor
 final class PriorityPaletteController {

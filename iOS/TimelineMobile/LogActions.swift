@@ -392,58 +392,20 @@ private struct LogTagsSheet: View {
     let logged: JournalStore.LoggedLog
     @Environment(\.dismiss) private var dismiss
     @State private var selected: [String] = []
-    @State private var all: [String] = []
-    @State private var newTag = ""
-
     var body: some View {
         NavigationStack {
-            List {
-                Section {
-                    HStack {
-                        TextField("新标签", text: $newTag)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .submitLabel(.done)
-                            .onSubmit(addNew)
-                        Button("添加", action: addNew).disabled(TagText.normalize(newTag) == nil)
-                    }
-                }
-                Section("标签") {
-                    ForEach(all, id: \.self) { tag in
-                        Button {
-                            if let index = selected.firstIndex(where: { TagText.key($0) == TagText.key(tag) }) { selected.remove(at: index) }
-                            else { selected.append(tag) }
-                        } label: {
-                            HStack {
-                                Text("#" + tag).foregroundStyle(Palette.ink)
-                                Spacer()
-                                if selected.contains(where: { TagText.key($0) == TagText.key(tag) }) {
-                                    Image(systemName: "checkmark").foregroundStyle(Palette.accent)
-                                }
-                            }
-                        }
-                    }
-                }
+            ScrollView {
+                SmartTagField(store: store, tags: $selected, title: logged.log.text).padding()
             }
             .navigationTitle("标签")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("完成") { save(); dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("保存") { save(); dismiss() } }
             }
-            .onAppear {
-                selected = logged.log.tags
-                all = TagText.merge(logged.log.tags, store.allTags().map(\.name))
-            }
+            .onAppear { selected = logged.log.tags }
         }
         .presentationDetents([.medium, .large])
-    }
-
-    private func addNew() {
-        guard let name = TagText.normalize(newTag) else { return }
-        if !all.contains(where: { TagText.key($0) == TagText.key(name) }) { all.insert(name, at: 0) }
-        if !selected.contains(where: { TagText.key($0) == TagText.key(name) }) { selected.append(name) }
-        newTag = ""
     }
 
     private func save() {

@@ -56,31 +56,24 @@ struct DeadlineSelectionView: View {
     @Binding var timed: Bool
     var showsTimeToggle: Bool
     var dateTitle: String
+    var showsShortcuts = true
     @Environment(\.locale) private var locale
     @AppStorage(Prefs.weekStartsSunday) private var sundayFirst = false
     @State private var month: Date
 
-    init(due: Binding<Date>, timed: Binding<Bool>, showsTimeToggle: Bool = true, dateTitle: String = "截止日期") {
+    init(due: Binding<Date>, timed: Binding<Bool>, showsTimeToggle: Bool = true, showsShortcuts: Bool = true, dateTitle: String = "截止日期") {
         _due = due; _timed = timed
         self.showsTimeToggle = showsTimeToggle
+        self.showsShortcuts = showsShortcuts
         self.dateTitle = dateTitle
         _month = State(initialValue: JournalDates.monthStart(due.wrappedValue))
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 6) {
-                ForEach([("今天", 0), ("明天", 1), ("下周一", -1)], id: \.0) { title, offset in
-                    Button(LocalizedStringKey(title)) {
-                        NSApp.keyWindow?.makeFirstResponder(nil)
-                        let today = JournalDates.calendar.startOfDay(for: Date())
-                        let weekday = (JournalDates.calendar.component(.weekday, from: today) + 5) % 7
-                        let day = JournalDates.calendar.date(byAdding: .day, value: offset < 0 ? 7 - weekday : offset, to: today) ?? today
-                        due = DeadlineSelection.day(day, keepingTime: due)
-                    }.buttonStyle(HitAreaButtonStyle(compact: true)).foregroundStyle(Palette.accent).font(.system(size: 12, weight: .medium))
-                }
+        VStack(alignment: .leading, spacing: 8) {
+            if showsShortcuts {
+                TaskDayShortcuts(selection: due) { due = DeadlineSelection.day($0, keepingTime: due) }
             }
-            calendar
             HStack {
                 Text(LocalizedStringKey(dateTitle)).font(.system(size: 12))
                 Spacer()
@@ -114,6 +107,7 @@ struct DeadlineSelectionView: View {
                     Text("全天任务，在当天结束时截止").font(.system(size: 11)).foregroundStyle(Palette.muted)
                 }
             }.frame(height: 62, alignment: .top)
+            calendar
         }
         .frame(width: 280)
         .onChange(of: due) { value in month = JournalDates.monthStart(value) }

@@ -84,8 +84,6 @@ struct TagPickerView: View {
     @ObservedObject var store: JournalStore
     let task: Todo
     var body: some View {
-        TagSelectionPopover(store: store, tags: Binding(
-            get: { store.locate(task.id)?.task.tags ?? task.tags },
-            set: { store.setTags(task.id, $0) }), title: String(TaskText.rendered(task.title).characters))
+        TaskDetailsView(store: store, task: task, openTags: true, width: 360)
     }
 }

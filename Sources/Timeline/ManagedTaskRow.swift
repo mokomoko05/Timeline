@@ -18,9 +18,7 @@ struct ManagedTaskRow: View {
     var timeline = false
     var next: () -> Void = {}
     var select: () -> Void = {}
-    @State private var showingDetails = false
-    @State private var showingDeadline = false
-    @State private var showingTags = false
+    @State private var editor: TaskPopoverRequest.Kind?
     @State private var hovered = false
 
     private var selected: Bool { interaction.selectedTaskID == task.id }
@@ -101,9 +99,12 @@ struct ManagedTaskRow: View {
     /// 标签与更多操作。
     private var rowActions: some View {
         HStack(spacing: 0) {
-            TagSelectionButton(store: store, tags: Binding(get: { store.locate(task.id)?.task.tags ?? task.tags }, set: { store.setTags(task.id, $0) }))
+            Button { editor = .details } label: {
+                Image(systemName: "slider.horizontal.3").frame(width: 22, height: 22)
+            }.buttonStyle(.plain).raisedOnHover(radius: 5).help("编辑待办").accessibilityLabel("编辑待办")
+            Button { editor = .tags } label: { MetadataSymbol(symbol: "#", active: !task.tags.isEmpty) }
+                .buttonStyle(.plain).raisedOnHover(radius: 5).help("标签").accessibilityLabel("标签")
             RadialMenuButton(items: { radialItems }, help: "更多操作：笔记、标签、固定、放弃、删除")
-                .popover(isPresented: $showingTags, arrowEdge: .leading) { TagPickerView(store: store, task: task) }
         }
     }
 
@@ -140,7 +141,7 @@ struct ManagedTaskRow: View {
                             set: { store.renameTodo(task.id, title: $0, on: date) }
                         ), completed: task.isDone, color: task.isDropped ? Palette.muted : Palette.ink, fontSize: compact ? 12 : 14,
                                       next: next, itemID: task.id, requestedEdit: $requestedEdit,
-                                      prepare: selectTask, menuItems: menuItems)
+                                      prepare: selectTask, editDetails: { selectTask(); editor = .details }, menuItems: menuItems)
                     }
                     if task.reminderMinutes != nil || task.repeatRule != .none || !task.tags.isEmpty || store.pinnedTask?.id == task.id || task.isDropped {
                         HStack(spacing: 4) {
@@ -245,20 +246,15 @@ struct ManagedTaskRow: View {
                 }
             }
         }
-        .popover(isPresented: $showingDetails, arrowEdge: .leading) { TaskDetailsView(store: store, task: task, date: date) }
-        .popover(isPresented: $showingDeadline, arrowEdge: .leading) {
-            TaskDeadlineEditor(store: store, task: task, close: { showingDeadline = false })
+        .popover(isPresented: Binding(get: { editor != nil }, set: { if !$0 { editor = nil } }), arrowEdge: .leading) {
+            TaskDetailsView(store: store, task: task, openTime: editor == .deadline, openTags: editor == .tags)
         }
         // 键盘（D / T）或菜单请这一行打开面板。
         .onChange(of: interaction.taskPopover) { request in
             guard let request, request.id == task.id else { return }
             interaction.taskPopover = nil
             NotificationCenter.default.post(name: .timelineCommitEditing, object: nil)
-            switch request.kind {
-            case .details: showingDetails = true
-            case .deadline: showingDeadline = true
-            case .tags: showingTags = true
-            }
+            editor = request.kind
         }
         .disabled(store.isReadOnly)
     }
@@ -267,6 +263,11 @@ struct ManagedTaskRow: View {
     private var radialItems: [RadialItem] {
         let noteCount = store.noteCount(for: task.id)
         var items: [RadialItem] = [
+            RadialItem(id: "edit", symbol: "slider.horizontal.3", title: "编辑待办", action: {
+                selectTask()
+                NotificationCenter.default.post(name: .timelineCommitEditing, object: nil)
+                editor = .details
+            }),
             RadialItem(id: "board", symbol: "list.bullet.rectangle", title: "打开工作板", action: {
                 selectTask()
                 BoardWindowController.shared.show(store: store, owner: .task(task.id))
@@ -280,7 +281,7 @@ struct ManagedTaskRow: View {
             RadialItem(id: "tag", symbol: task.tags.isEmpty ? "tag" : "tag.fill", title: "标签", active: !task.tags.isEmpty, action: {
                 selectTask()
                 NotificationCenter.default.post(name: .timelineCommitEditing, object: nil)
-                showingTags = true
+                editor = .tags
             }),
         ]
         if !task.completed {
@@ -312,15 +313,10 @@ struct ManagedTaskRow: View {
                 withAnimation(Motion.quick) { store.toggleTodo(task.id, on: date) }
             }), at: 0)
         }
-        list.insert(TextMenuItem(title: "任务设置…", symbol: "slider.horizontal.3", action: {
-            selectTask()
-            NotificationCenter.default.post(name: .timelineCommitEditing, object: nil)
-            showingDetails = true
-        }), at: 1)
         list.insert(TextMenuItem(title: "截止日期与时间…（D）", symbol: "calendar.badge.clock", action: {
             selectTask()
             NotificationCenter.default.post(name: .timelineCommitEditing, object: nil)
-            showingDeadline = true
+            editor = .deadline
         }), at: 1)
         list.insert(contentsOf: TaskPriority.allCases.map { priority in
             TextMenuItem(title: priority.title, symbol: task.priority == priority ? "checkmark" : nil,

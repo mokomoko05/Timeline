@@ -10,6 +10,7 @@ struct TasksView: View {
     @ObservedObject var feed: TabFeed
     let sync: SyncModel
     @State private var adding = false
+    @State private var scheduling: ScheduledTask?
     @State private var noting: UUID?
     @State private var query = ""
     @State private var expandedDone: Set<String> = []
@@ -24,7 +25,7 @@ struct TasksView: View {
         NavigationStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    if query.isEmpty { TaskHeader(tasks: store.tasks()) }
+                    if query.isEmpty { TaskHeader(store: store, tasks: store.tasks()) }
                     timeline
                 }
                 .padding(.horizontal, 16)
@@ -76,6 +77,7 @@ struct TasksView: View {
             .safeAreaInset(edge: .bottom) { FocusBar() }
         }
         .environment(\.writeTaskNote, TaskNoteWriter { noting = $0 })
+        .sheet(item: $scheduling) { TaskEditSheet(store: store, id: $0.id, openTime: true) }
         .floatingEditor(isPresented: $adding) { AddTaskSheet(store: store) }
         .floatingEditor(item: $noting) { ComposeSheet(store: store, taskID: $0) }
     }
@@ -257,6 +259,10 @@ struct TasksView: View {
                         drop(item.id, rows: rows)
                     }
                     .frame(width: RailRow<EmptyView, EmptyView>.labelWidth + RailRow<EmptyView, EmptyView>.railWidth + 12, height: 48)
+                    .simultaneousGesture(TapGesture().onEnded { scheduling = item })
+                    .accessibilityLabel("设置任务时间")
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { scheduling = item }
                 }
             }
         case .now(let date, _):
@@ -596,7 +602,11 @@ private struct ScrollLock: ViewModifier {
 
 /// 顶部：今天的日期、逾期 / 今天 / 未完成 / 未设日期的数量，和今天的完成进度。
 private struct TaskHeader: View {
+    let store: JournalStore
     let tasks: [ScheduledTask]
+    @State private var picking = false
+    @State private var skipped = Set<UUID>()
+    @EnvironmentObject private var focus: FocusTimer
 
     var body: some View {
         let now = Date()
@@ -613,6 +623,11 @@ private struct TaskHeader: View {
                     .foregroundStyle(Palette.ink)
                 Chip(text: L("今天"))
                 Spacer()
+                if undated > 0 {
+                    Button { picking.toggle() } label: {
+                        Label("挑一件", systemImage: "shuffle").font(.subheadline)
+                    }.buttonStyle(.bordered).tint(Palette.accent)
+                }
             }
             Text(now.formatted(.dateTime.year()) + " · " + DayText.weekday(now))
                 .font(.subheadline).foregroundStyle(Palette.muted)
@@ -635,8 +650,17 @@ private struct TaskHeader: View {
                     Text("今天 \(todayDone)/\(todayTasks.count)").font(.caption).foregroundStyle(Palette.muted).monospacedDigit()
                 }
             }
+            if picking && undated > 0 {
+                UndatedChoices(store: store, skipped: $skipped, canFocus: !focus.isActive, close: { picking = false }) { item in
+                    guard !focus.isActive else { return }
+                    focus.start(task: item, minutes: 5, goal: "", rememberDuration: false)
+                }.background(Palette.card, in: RoundedRectangle(cornerRadius: 14))
+            }
         }
         .padding(.top, 8)
+        .onReceive(NotificationCenter.default.publisher(for: PerfProbe.action)) { note in
+            if note.object as? String == "pickUndated" { picking = true }
+        }
     }
 }
 
@@ -664,6 +688,10 @@ struct TaskCard: View, Equatable {
                 TaskMeta(task: task, notes: notes, hasBoard: hasBoard)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            Button { sheet = .edit } label: {
+                Image(systemName: "slider.horizontal.3").foregroundStyle(Palette.muted)
+                    .frame(width: 32, height: 40).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityLabel("编辑待办")
             Button {
                 withAnimation(Motion.adapt(.easeInOut(duration: 0.2))) { store.toggleTodo(item.id, on: item.date) }
             } label: {
@@ -707,7 +735,7 @@ struct TaskSheetView: View {
 
     var body: some View {
         switch sheet {
-        case .date: TaskDateSheet(store: store, id: id)
+        case .date: TaskEditSheet(store: store, id: id, openTime: true)
         case .edit: TaskEditSheet(store: store, id: id)
         case .note: ComposeSheet(store: store, taskID: id)
         case .focus: FocusStartSheet(store: store, taskID: id)
@@ -821,53 +849,6 @@ struct TaskActions: View {
     }
 }
 
-/// 选日期（和可选的时刻）。
-struct TaskDateSheet: View {
-    @ObservedObject var store: JournalStore
-    let id: UUID
-    @Environment(\.dismiss) private var dismiss
-    @State private var timing = TaskTimeDraft(task: Todo(title: ""))
-    @State private var reminder = -1
-    @EnvironmentObject private var reminders: ReminderScheduler
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                TaskTimeFields(timing: $timing)
-                Section {
-                    ReminderPicker(minutes: $reminder, timed: timing.hasTime, isInterval: timing.mode == .interval)
-                } footer: {
-                    if reminder >= 0, reminders.authorization == .denied {
-                        Text("通知未开启：到 设置 › 通知 › Timeline 里允许通知，提醒才会响。")
-                    }
-                }
-            }
-            .navigationTitle("任务时间")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("完成") { save(); dismiss() }.disabled(!timing.isValid) }
-            }
-            .onAppear {
-                guard let task = store.locate(id)?.task else { return }
-                timing = TaskTimeDraft(task: task)
-                reminder = task.reminderMinutes ?? -1
-            }
-        }
-        .presentationDetents([.large])
-    }
-
-    private func save() {
-        guard let item = store.locate(id) else { return }
-        let calendar = JournalDates.calendar
-        let due = timing.hasTime ? calendar.date(bySetting: .second, value: 0, of: timing.end) ?? timing.end : calendar.startOfDay(for: timing.end)
-        store.updateTodo(id, scheduledDate: item.date, dueDate: due, dueHasTime: timing.hasTime,
-                         reminderMinutes: reminder < 0 ? nil : reminder, repeatRule: item.task.repeatRule,
-                         startDate: .some(timing.startDate))
-        store.save()
-    }
-}
-
 /// 新建待办：和 Mac 的快速添加一样识别「明天 3点」之类的日期和 `#标签`；也可以直接选日期。
 struct AddTaskSheet: View {
     @ObservedObject var store: JournalStore
@@ -877,6 +858,13 @@ struct AddTaskSheet: View {
     @State private var hasDue = false
     @State private var timing = TaskTimeDraft(task: Todo(title: ""))
     @State private var priority = TaskPriority.normal
+    @State private var tagsExpanded = false
+
+    private var tagEditor: some View {
+        SmartTagField(store: store, tags: Binding(get: { TagText.inlineTags(in: text) }, set: {
+            text = TagText.replacingTags(in: text, with: $0)
+        }), title: text)
+    }
 
     var body: some View {
         if let close = closeEditor {
@@ -884,6 +872,9 @@ struct AddTaskSheet: View {
                 EditorCardHeader(title: "新待办", confirm: "添加", canConfirm: canAdd, cancel: close.close, action: add)
                 AutoFocusTextView(text: $text, placeholder: L("要做什么？可写「明天 下午3点」「#标签」"), maxLines: 4, submit: add)
                 HStack(spacing: 14) {
+                    Button { tagsExpanded.toggle() } label: {
+                        Image(systemName: "number").frame(width: 32, height: 36)
+                    }.accessibilityLabel("标签")
                     Toggle(isOn: $hasDue.animation(.snappy(duration: 0.2))) { Label("任务时间", systemImage: "calendar") }
                         .toggleStyle(.button)
                     Menu {
@@ -896,7 +887,12 @@ struct AddTaskSheet: View {
                     Spacer()
                 }
                 .font(.subheadline)
-                if hasDue { TaskTimeFields(timing: $timing) }
+                if hasDue || tagsExpanded {
+                    ScrollView {
+                        if tagsExpanded { tagEditor }
+                        if hasDue { TaskTimeFields(timing: $timing) }
+                    }.frame(maxHeight: 240)
+                }
             }
         } else {
             sheet
@@ -909,6 +905,7 @@ struct AddTaskSheet: View {
         NavigationStack {
             Form {
                 AutoFocusTextView(text: $text, placeholder: L("要做什么？可写「明天 下午3点」「#标签」"), maxLines: 4, submit: add)
+                DisclosureGroup("标签", isExpanded: $tagsExpanded) { tagEditor }
                 Toggle("设置任务时间", isOn: $hasDue.animation())
                 if hasDue { TaskTimeFields(timing: $timing) }
                 Picker("优先级", selection: $priority) {

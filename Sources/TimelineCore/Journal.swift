@@ -1768,9 +1768,10 @@ public final class JournalStore: ObservableObject {
         var due: Date?
         var hasTime = false
         if let date {
-            if keepingTime, let range = located.task.timeRange {
-                let offset = calendar.dateComponents([.day], from: calendar.startOfDay(for: range.start), to: calendar.startOfDay(for: date)).day ?? 0
-                due = calendar.date(byAdding: .day, value: offset, to: range.end)
+            if keepingTime, located.task.timeRange != nil {
+                var draft = TaskTimeDraft(task: located.task)
+                draft.move(to: date)
+                due = draft.end
                 hasTime = true
             } else if keepingTime, located.task.dueHasTime, let old = located.task.dueDate {
                 let time = calendar.dateComponents([.hour, .minute], from: old)
@@ -1816,7 +1817,7 @@ public final class JournalStore: ObservableObject {
         replaceDays(updated, action: sourceKey == targetKey ? "调整顺序" : "移动任务", debounce: debounce)
     }
 
-    public func updateTodo(_ id: UUID, scheduledDate: Date, dueDate: Date?, dueHasTime: Bool, reminderMinutes: Int?, repeatRule: RepeatRule, calendarName: String? = nil, tags: [String]? = nil, priority: TaskPriority? = nil, startDate: Date?? = nil) {
+    public func updateTodo(_ id: UUID, scheduledDate: Date, dueDate: Date?, dueHasTime: Bool, reminderMinutes: Int?, repeatRule: RepeatRule, calendarName: String? = nil, tags: [String]? = nil, priority: TaskPriority? = nil, startDate: Date?? = nil, title: String? = nil) {
         guard !isReadOnly, let located = locate(id) else { return }
         // 未传 startDate 时移动日期保留时间段；显式 .some(nil) 切回单个截止时刻。
         if let start = startDate ?? nil, dueDate == nil || !dueHasTime || start >= dueDate! { return }
@@ -1826,6 +1827,12 @@ public final class JournalStore: ObservableObject {
         if let priority { task.priority = priority }
         if let calendarName { task.calendarName = calendarName.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
         if let tags { task.tags = TagText.merge([], tags.compactMap(TagText.normalize)) }
+        if let title {
+            let parsed = TagText.extract(from: title.trimmingCharacters(in: .whitespacesAndNewlines))
+            guard !parsed.title.isEmpty else { return }
+            task.title = parsed.title
+            task.tags = TagText.merge(task.tags, parsed.tags)
+        }
         let oldRange = task.timeRange
         task.dueDate = dueDate.map { dueHasTime ? $0 : JournalDates.calendar.startOfDay(for: $0) }
         if let explicit = startDate {

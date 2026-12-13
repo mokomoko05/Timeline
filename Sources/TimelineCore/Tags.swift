@@ -547,3 +547,49 @@ extension JournalStore {
         return result
     }
 }
+
+/// 一次打开选择器只取一次快照。拼音匹配、标题和共现排序都在后台运行。
+public struct TagSuggestions: Sendable {
+    let names: [String]
+    let groups: [[String]]
+
+    @MainActor public init(store: JournalStore) {
+        names = store.allTags().map(\.name)
+        groups = store.tasks().compactMap { $0.task.tags.count > 1 ? $0.task.tags : nil }
+    }
+
+    public func matches(query: String, title: String, selected: [String], expanded: Bool = false) async -> [String] {
+        await Task.detached(priority: .userInitiated) {
+            let text = query.trimmingCharacters(in: .whitespacesAndNewlines).drop(while: { $0 == "#" })
+            let chosen = Set(selected.map(TagText.key))
+            let context = TagText.key(title)
+            var counts: [String: Int] = [:]
+            if text.isEmpty && !chosen.isEmpty {
+                for group in groups where group.contains(where: { chosen.contains(TagText.key($0)) }) {
+                    for tag in group { counts[TagText.key(tag), default: 0] += 1 }
+                }
+            }
+            var scored: [(Int, Int, Int, String)] = []
+            for (index, name) in names.enumerated() {
+                let key = TagText.key(name)
+                guard !chosen.contains(key) else { continue }
+                if text.isEmpty {
+                    let hit = context.contains(key) ? 0 : 1
+                    scored.append((hit, -(counts[key] ?? 0), index, name))
+                } else if let quality = LinkMatcher.textQuality(name, query: String(text)) {
+                    scored.append((key == TagText.key(String(text)) ? 0 : quality, 0, index, name))
+                }
+            }
+            scored.sort { ($0.0, $0.1, $0.2) < ($1.0, $1.1, $1.2) }
+            return scored.prefix(expanded ? scored.count : 6).map { $0.3 }
+        }.value
+    }
+
+    public func newTags(_ query: String, selected: [String]) -> [String] {
+        guard !query.hasSuffix("/") else { return [] }
+        let used = Set(selected.map(TagText.key))
+        let tags = TagText.parseList(query).filter { !used.contains(TagText.key($0)) }
+        if tags.count == 1 && names.contains(where: { TagText.key($0) == TagText.key(tags[0]) }) { return [] }
+        return tags.map { tag in names.first { TagText.key($0) == TagText.key(tag) } ?? tag }
+    }
+}

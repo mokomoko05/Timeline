@@ -217,11 +217,16 @@ struct ContentView: View {
     private func handle(_ command: AppCommand) {
         if Self.needsMainWindow(command) { AppRouter.presentMain() }
         switch command {
-        case .deadlineSelected, .tagsSelected:
+        case .deadlineSelected, .tagsSelected, .editSelected:
             guard let task = selectedTask else { return }
             tasksVisible = true
             scrollTarget = task.id
-            let kind: TaskPopoverRequest.Kind = { if case .tagsSelected = command { return .tags } else { return .deadline } }()
+            let kind: TaskPopoverRequest.Kind
+            switch command {
+            case .tagsSelected: kind = .tags
+            case .deadlineSelected: kind = .deadline
+            default: kind = .details
+            }
             // 等清单滚到这一行、行画出来之后再请它打开面板。
             DispatchQueue.main.async { interaction.taskPopover = TaskPopoverRequest(id: task.id, kind: kind) }
         case .pinSelected:
@@ -282,10 +287,6 @@ struct ContentView: View {
         case .selectAdjacent(let amount): moveSelection(amount)
         case .toggleSelected:
             if let task = selectedTask { store.toggleTodo(task.id, on: task.date) }
-        case .editSelected:
-            guard let task = selectedTask else { return }
-            tasksVisible = true
-            requestedEdit = task.id
         case .deleteSelected:
             guard let task = selectedTask else { return }
             let neighbours = visibleTasks.map(\.task)
@@ -409,15 +410,29 @@ struct ContentView: View {
         .padding(.vertical, 2)
     }
 
-    /// 清单顶部的数量可直接定位到对应任务，时间线不按日期分段。
+    @State private var pickingUndated = false
+    @State private var skippedUndated = Set<UUID>()
+
+    /// 清单顶部的数量可直接定位到对应任务。
     private var summaryBar: some View {
         let summary = store.taskSummary()
+        let undated = orderedTasks.filter { !$0.task.completed && $0.task.dueDate == nil }.count
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 summaryChip(summary.overdue, "逾期", tint: Palette.deadline, group: "overdue")
                 summaryChip(summary.dueToday, "今天", tint: Palette.accent, group: "today", alwaysVisible: true)
                 summaryChip(summary.open, "未完成", tint: Palette.muted, group: nil)
-                summaryChip(orderedTasks.filter { $0.task.dueDate == nil }.count, "未设日期", tint: Palette.muted, group: "undated")
+                summaryChip(undated, "未设日期", tint: Palette.muted, group: "undated")
+                if undated > 0, let focus {
+                    Button { pickingUndated = true } label: { Image(systemName: "shuffle").frame(width: 24, height: 22) }
+                        .buttonStyle(.plain).foregroundStyle(Palette.accent).help("挑一件").accessibilityLabel("挑一件")
+                        .popover(isPresented: $pickingUndated) {
+                            UndatedChoices(store: store, skipped: $skippedUndated, canFocus: focus.active == nil) { item in
+                                guard focus.active == nil else { return }
+                                focus.start(task: item, url: nil, plannedSeconds: 300)
+                            }.frame(width: 350)
+                        }
+                }
                 Spacer(minLength: 0)
             }
             if summary.totalToday > 0 {

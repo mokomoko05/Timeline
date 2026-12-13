@@ -7,12 +7,15 @@ struct TaskTimeSelectionView: View {
 
     private var selectedDate: Binding<Date> {
         Binding(get: { timing.mode == .interval ? timing.date(for: endpoint) : timing.end }, set: {
-            if timing.mode == .interval { timing.setDate($0, for: endpoint) } else { timing.end = $0 }
+            if timing.mode != .interval { timing.moveEnd(to: $0) }
+            else if endpoint == .start { timing.moveStart(to: $0) }
+            else { timing.end = $0 }
         })
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            TaskDayShortcuts(selection: timing.startDate ?? timing.end) { timing.move(to: $0) }
             Picker("任务时间", selection: $timing.mode) {
                 ForEach(TaskTimeMode.allCases) { Text(LocalizedStringKey($0.title)).tag($0) }
             }.pickerStyle(.segmented).labelsHidden()
@@ -36,7 +39,8 @@ struct TaskTimeSelectionView: View {
                     }
                 }
             }
-            DeadlineSelectionView(due: selectedDate, timed: .constant(timing.hasTime), showsTimeToggle: false,
+            if timing.mode == .interval { TaskDurationChoices(timing: $timing) }
+            DeadlineSelectionView(due: selectedDate, timed: .constant(timing.hasTime), showsTimeToggle: false, showsShortcuts: false,
                                   dateTitle: timing.mode == .interval ? endpoint.title : "截止日期")
             if !timing.isValid {
                 Text("结束时间必须晚于开始时间").font(.caption).foregroundStyle(Palette.danger)
